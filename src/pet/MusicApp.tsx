@@ -22,7 +22,12 @@ import {
   type MusicLibraryView,
   type MusicTrackView,
 } from './musicLibrary'
-import { formatClock, type LocalMusicState } from './localMusic'
+import {
+  formatClock,
+  nextPlaybackMode,
+  playbackModeLabel,
+  type LocalMusicState,
+} from './localMusic'
 import { useMusicPlayer, type MusicDownload } from './useMusicPlayer'
 
 const MOOD_LABELS: Record<string, string> = {
@@ -216,7 +221,7 @@ export default function MusicApp(): JSX.Element {
       <header className="settings-header">
         <h1>器灵 · 曲库</h1>
         <p>
-          添加本地文件或网络音频直链；器灵会按曲库顺序播放，并在本机分析节拍与能量。
+          添加本地文件或网络音频直链；器灵会按当前播放模式播放，并在本机分析节拍与能量。
           关闭这个窗口不会停止播放。
         </p>
       </header>
@@ -279,6 +284,17 @@ export default function MusicApp(): JSX.Element {
             onClick={() => player.send({ type: 'next' })}
           >
             下一首
+          </button>
+          <button
+            type="button"
+            className="music-mode"
+            aria-label={`播放模式：${playbackModeLabel(state.mode)}`}
+            disabled={!native}
+            onClick={() =>
+              player.send({ type: 'setMode', mode: nextPlaybackMode(state.mode) })
+            }
+          >
+            {playbackModeLabel(state.mode)}
           </button>
         </div>
         <label className="music-volume">

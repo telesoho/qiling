@@ -29,6 +29,7 @@ import {
   type LocalMusicCommand,
   type LocalMusicState,
   type LocalMusicStatus,
+  type PlaybackMode,
 } from './localMusic'
 import {
   mimeForTrack,
@@ -72,6 +73,7 @@ export class LocalMusicPlayer {
   private status: LocalMusicStatus = 'idle'
   private error = ''
   private volume = DEFAULT_MUSIC_VOLUME
+  private mode: PlaybackMode = 'sequential'
   private durationSec = 0
   private bpm = 0
   /** 逐拍游标：优先使用 libsonare 检测到的拍点，用完后按中位拍长继续。 */
@@ -94,7 +96,9 @@ export class LocalMusicPlayer {
   constructor(deps: LocalMusicPlayerDeps) {
     this.deps = deps
     this.tuning = deps.getTuning()
-    this.volume = clampVolume(loadPlayerState().volume)
+    const stored = loadPlayerState()
+    this.volume = clampVolume(stored.volume)
+    this.mode = stored.mode
     this.gate = beginMoodGate(deps.now())
   }
 
@@ -130,6 +134,9 @@ export class LocalMusicPlayer {
         break
       case 'volume':
         this.setVolume(command.volume)
+        break
+      case 'setMode':
+        this.setMode(command.mode)
         break
       case 'requestState':
         this.publishState()
@@ -207,33 +214,68 @@ export class LocalMusicPlayer {
     )
   }
 
+  /**
+   * 曲目推进。
+   *
+   * - 上一首保持现状：第一首时回到第一首，不按模式回绕。
+   * - 手动下一首：顺序播放最后一首无操作；单曲/列表循环最后一首回绕到第一首。
+   * - 自然播完：顺序播放最后一首清空当前曲目并停止；单曲循环重播当前；
+   *   列表循环最后一首回到第一首。
+   *
+   * 手动下一首的无操作路径不能推进 generation，否则当前曲目后续的 ended
+   * 事件会被当成过期事件忽略，顺序播放就再也不会自然停止。
+   */
   private async skip(direction: 1 | -1, natural = false): Promise<void> {
-    const generation = ++this.generation
+    const generation = this.generation
+    let library: MusicLibraryView
     try {
-      const library = await this.deps.loadLibrary()
+      library = await this.deps.loadLibrary()
+    } catch (error) {
       if (generation !== this.generation || this.disposed) return
-      if (library.tracks.length === 0) {
-        this.failIfCurrent(generation, 'music_library_empty')
-        return
-      }
-      const index = library.tracks.findIndex((item) => item.id === this.current?.id)
-      const base = index < 0 ? -1 : index
-      const next = base + direction
-      if (next < 0) {
-        await this.loadTrack(library.tracks[0], 0)
-        return
-      }
-      if (next >= library.tracks.length) {
-        if (natural) {
-          this.current = null
-          savePlayerState({ version: 1, currentId: null, volume: this.volume })
-        }
+      this.fail(error)
+      return
+    }
+    if (generation !== this.generation || this.disposed) return
+    if (library.tracks.length === 0) {
+      this.fail('music_library_empty')
+      return
+    }
+    const index = library.tracks.findIndex((item) => item.id === this.current?.id)
+    const base = index < 0 ? -1 : index
+    const last = library.tracks.length - 1
+    let target: number
+    if (direction < 0) {
+      target = base - 1 < 0 ? 0 : base - 1
+    } else if (natural) {
+      if (this.mode === 'repeat-one') {
+        target = index < 0 ? 0 : index
+      } else if (this.mode === 'repeat-all') {
+        target = base + 1 > last ? 0 : base + 1
+      } else if (base + 1 > last) {
+        this.current = null
+        savePlayerState({
+          version: 1,
+          currentId: null,
+          volume: this.volume,
+          mode: this.mode,
+        })
         this.stop()
         return
+      } else {
+        target = base + 1
       }
-      await this.loadTrack(library.tracks[next], 0)
+    } else if (base + 1 > last) {
+      // 顺序播放最后一首：保持当前曲目与播放/暂停状态，手动下一首不停止。
+      if (this.mode === 'sequential') return
+      target = 0
+    } else {
+      target = base + 1
+    }
+    try {
+      await this.loadTrack(library.tracks[target], 0)
     } catch (error) {
-      this.failIfCurrent(generation, error)
+      if (this.disposed) return
+      this.fail(error)
     }
   }
 
@@ -288,7 +330,7 @@ export class LocalMusicPlayer {
       this.publishState()
       await this.analyseRhythm(bytes, duration, generation)
       if (generation !== this.generation || this.disposed) return
-      savePlayerState({ version: 1, currentId: track.id, volume: this.volume })
+      savePlayerState({ version: 1, currentId: track.id, volume: this.volume, mode: this.mode })
 
       await this.startPlayback(generation, Math.min(startAt, Math.max(0, duration - 0.01)))
       if (generation !== this.generation || this.disposed) return
@@ -433,6 +475,19 @@ export class LocalMusicPlayer {
       version: 1,
       currentId: this.current?.id ?? null,
       volume: this.volume,
+      mode: this.mode,
+    })
+    this.publishState()
+  }
+
+  /** 切模式只改模式：不重播、不跳进度、不改变播放/暂停。 */
+  private setMode(mode: PlaybackMode): void {
+    this.mode = mode
+    savePlayerState({
+      version: 1,
+      currentId: this.current?.id ?? null,
+      volume: this.volume,
+      mode: this.mode,
     })
     this.publishState()
   }
@@ -588,6 +643,7 @@ export class LocalMusicPlayer {
       volume: this.volume,
       bpm: this.bpm,
       mood: this.mood,
+      mode: this.mode,
       error: this.error,
     }
     this.deps.emit(MUSIC_STATE_EVENT, state)

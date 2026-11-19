@@ -136,14 +136,22 @@ function statesOf(emitted: Array<{ event: string; payload?: unknown }>): LocalMu
     .map((entry) => entry.payload as LocalMusicState)
 }
 
+/** loadTrack 会先发一条 loading；用它来断言切模式没有触发重新加载。 */
+function loadingCount(emitted: Array<{ event: string; payload?: unknown }>): number {
+  return statesOf(emitted).filter((state) => state.status === 'loading').length
+}
+
 function lastStateOf(emitted: Array<{ event: string; payload?: unknown }>): LocalMusicState | undefined {
   const states = statesOf(emitted)
   return states[states.length - 1]
 }
 
-function createPlayer(emitted: Array<{ event: string; payload?: unknown }>): LocalMusicPlayer {
+function createPlayer(
+  emitted: Array<{ event: string; payload?: unknown }>,
+  tracks: MusicTrackView[] = [track('track-1'), track('track-2')],
+): LocalMusicPlayer {
   const library: MusicLibraryView = {
-    tracks: [track('track-1'), track('track-2')],
+    tracks,
     cache: { files: 0, bytes: 0 },
     storageDir: '/music',
   }
@@ -188,7 +196,7 @@ describe('本地音乐播放器：自然播完与手动停止', () => {
   })
 
   it('自然播完最后一首会清空当前曲目，下一次从第一首开始', async () => {
-    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8 })
+    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8, mode: 'sequential' })
     const emitted: Array<{ event: string; payload?: unknown }> = []
     const player = createPlayer(emitted)
 
@@ -204,6 +212,7 @@ describe('本地音乐播放器：自然播完与手动停止', () => {
     })
 
     expect(loadPlayerState().currentId).toBeNull()
+    expect(loadPlayerState().mode).toBe('sequential')
     expect(lastStateOf(emitted)?.trackId).toBeNull()
 
     const nextPlayer = createPlayer(emitted)
@@ -215,7 +224,7 @@ describe('本地音乐播放器：自然播完与手动停止', () => {
   })
 
   it('非最后一首自然播完会自动进入下一首并记住新曲目', async () => {
-    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.8 })
+    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.8, mode: 'sequential' })
     const emitted: Array<{ event: string; payload?: unknown }> = []
     const player = createPlayer(emitted)
 
@@ -229,7 +238,7 @@ describe('本地音乐播放器：自然播完与手动停止', () => {
   })
 
   it('播放中手动停止会保留当前曲目，重启后从这首 0 秒开始', async () => {
-    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8 })
+    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8, mode: 'sequential' })
     const emitted: Array<{ event: string; payload?: unknown }> = []
     const player = createPlayer(emitted)
 
@@ -251,7 +260,7 @@ describe('本地音乐播放器：自然播完与手动停止', () => {
   })
 
   it('暂停中手动停止同样保留当前曲目', async () => {
-    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8 })
+    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8, mode: 'sequential' })
     const emitted: Array<{ event: string; payload?: unknown }> = []
     const player = createPlayer(emitted)
 
@@ -270,5 +279,178 @@ describe('本地音乐播放器：自然播完与手动停止', () => {
 
     expect(loadPlayerState().currentId).toBe('track-2')
     expect(lastStateOf(emitted)?.trackId).toBe('track-2')
+  })
+
+  it('重启后按持久化的模式初始化', () => {
+    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.5, mode: 'repeat-one' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'requestState' })
+    expect(lastStateOf(emitted)?.mode).toBe('repeat-one')
+    expect(lastStateOf(emitted)?.volume).toBeCloseTo(0.5)
+  })
+
+  it('空闲时也能切模式并持久化', () => {
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'setMode', mode: 'repeat-one' })
+    const state = lastStateOf(emitted)
+    expect(state?.status).toBe('idle')
+    expect(state?.trackId).toBeNull()
+    expect(state?.positionSec).toBe(0)
+    expect(state?.mode).toBe('repeat-one')
+    expect(loadPlayerState().mode).toBe('repeat-one')
+  })
+
+  it('播放中切模式只改模式，不重播、不跳进度', async () => {
+    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.8, mode: 'sequential' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'play' })
+    await waitForPlaying(emitted, 'track-1')
+    const audio = FakeAudio.last
+    if (!audio) throw new Error('audio element missing')
+    audio.currentTime = 42
+    const loads = loadingCount(emitted)
+
+    player.handleCommand({ type: 'setMode', mode: 'repeat-one' })
+    await vi.waitFor(() => {
+      expect(lastStateOf(emitted)?.mode).toBe('repeat-one')
+    })
+
+    expect(lastStateOf(emitted)?.status).toBe('playing')
+    expect(lastStateOf(emitted)?.trackId).toBe('track-1')
+    expect(lastStateOf(emitted)?.positionSec).toBeCloseTo(42)
+    expect(loadingCount(emitted)).toBe(loads)
+    expect(audio.currentTime).toBeCloseTo(42)
+    expect(loadPlayerState().mode).toBe('repeat-one')
+    expect(loadPlayerState().currentId).toBe('track-1')
+  })
+
+  it('暂停中切模式保持暂停与进度', async () => {
+    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.8, mode: 'sequential' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'play' })
+    await waitForPlaying(emitted, 'track-1')
+    const audio = FakeAudio.last
+    if (!audio) throw new Error('audio element missing')
+    audio.currentTime = 30
+
+    player.handleCommand({ type: 'pause' })
+    await vi.waitFor(() => {
+      expect(lastStateOf(emitted)?.status).toBe('paused')
+    })
+    const loads = loadingCount(emitted)
+
+    player.handleCommand({ type: 'setMode', mode: 'repeat-all' })
+    await vi.waitFor(() => {
+      expect(lastStateOf(emitted)?.mode).toBe('repeat-all')
+    })
+
+    expect(lastStateOf(emitted)?.status).toBe('paused')
+    expect(lastStateOf(emitted)?.positionSec).toBeCloseTo(30)
+    expect(loadingCount(emitted)).toBe(loads)
+    expect(audio.currentTime).toBeCloseTo(30)
+    expect(loadPlayerState().mode).toBe('repeat-all')
+  })
+
+  it('单曲循环自然播完重播当前曲目', async () => {
+    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.8, mode: 'repeat-one' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'play' })
+    await waitForPlaying(emitted, 'track-1')
+    const audio = FakeAudio.last
+    if (!audio) throw new Error('audio element missing')
+    audio.currentTime = 170
+
+    audio.dispatch('ended')
+    await vi.waitFor(() => {
+      expect(lastStateOf(emitted)?.status).toBe('playing')
+      expect(lastStateOf(emitted)?.trackId).toBe('track-1')
+      expect(FakeAudio.last?.currentTime).toBe(0)
+    })
+    expect(loadPlayerState().currentId).toBe('track-1')
+    expect(loadPlayerState().mode).toBe('repeat-one')
+  })
+
+  it('列表循环自然播完最后一首回到第一首', async () => {
+    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8, mode: 'repeat-all' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'play' })
+    await waitForPlaying(emitted, 'track-2')
+
+    FakeAudio.last?.dispatch('ended')
+    await waitForPlaying(emitted, 'track-1')
+    expect(loadPlayerState().currentId).toBe('track-1')
+    expect(loadPlayerState().mode).toBe('repeat-all')
+  })
+
+  it('顺序播放最后一首手动下一首不停止当前曲目', async () => {
+    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8, mode: 'sequential' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'play' })
+    await waitForPlaying(emitted, 'track-2')
+    const audio = FakeAudio.last
+    if (!audio) throw new Error('audio element missing')
+    audio.currentTime = 42
+    const loads = loadingCount(emitted)
+
+    player.handleCommand({ type: 'next' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(lastStateOf(emitted)?.status).toBe('playing')
+    expect(lastStateOf(emitted)?.trackId).toBe('track-2')
+    expect(loadingCount(emitted)).toBe(loads)
+    expect(audio.currentTime).toBeCloseTo(42)
+
+    // 无操作不能推进 generation，否则这次 ended 会被忽略、顺序播放永远不会停。
+    audio.dispatch('ended')
+    await vi.waitFor(() => {
+      expect(lastStateOf(emitted)?.status).toBe('idle')
+    })
+    expect(loadPlayerState().currentId).toBeNull()
+  })
+
+  it('单曲/列表循环最后一首手动下一首回到第一首', async () => {
+    for (const mode of ['repeat-one', 'repeat-all'] as const) {
+      const emitted: Array<{ event: string; payload?: unknown }> = []
+      savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8, mode })
+      const player = createPlayer(emitted)
+
+      player.handleCommand({ type: 'play' })
+      await waitForPlaying(emitted, 'track-2')
+
+      player.handleCommand({ type: 'next' })
+      await waitForPlaying(emitted, 'track-1')
+      expect(loadPlayerState().currentId).toBe('track-1')
+      expect(loadPlayerState().mode).toBe(mode)
+    }
+  })
+
+  it('列表循环下第一首的上一首仍回到第一首', async () => {
+    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.8, mode: 'repeat-all' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'play' })
+    await waitForPlaying(emitted, 'track-1')
+    const loads = loadingCount(emitted)
+
+    player.handleCommand({ type: 'previous' })
+    await vi.waitFor(() => {
+      expect(loadingCount(emitted)).toBeGreaterThan(loads)
+    })
+    await waitForPlaying(emitted, 'track-1')
+    expect(lastStateOf(emitted)?.trackId).toBe('track-1')
   })
 })

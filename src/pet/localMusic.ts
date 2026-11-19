@@ -10,6 +10,35 @@ import { musicErrorMessage } from './musicLibrary'
 
 export type LocalMusicStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
 
+/** 播放模式：顺序播放、单曲循环、列表循环。 */
+export type PlaybackMode = 'sequential' | 'repeat-one' | 'repeat-all'
+
+export const DEFAULT_PLAYBACK_MODE: PlaybackMode = 'sequential'
+
+/** 点击模式按钮时的轮换顺序。 */
+export const PLAYBACK_MODES: PlaybackMode[] = ['sequential', 'repeat-one', 'repeat-all']
+
+/** 非法/缺失的输入按顺序播放处理（旧记录迁移也走这里）。 */
+export function parsePlaybackMode(value: unknown): PlaybackMode {
+  return PLAYBACK_MODES.find((mode) => mode === value) ?? DEFAULT_PLAYBACK_MODE
+}
+
+export function nextPlaybackMode(mode: PlaybackMode): PlaybackMode {
+  const index = PLAYBACK_MODES.indexOf(mode)
+  return PLAYBACK_MODES[(index + 1) % PLAYBACK_MODES.length] ?? DEFAULT_PLAYBACK_MODE
+}
+
+export function playbackModeLabel(mode: PlaybackMode): string {
+  switch (mode) {
+    case 'repeat-one':
+      return '单曲循环'
+    case 'repeat-all':
+      return '列表循环'
+    default:
+      return '顺序播放'
+  }
+}
+
 export interface LocalMusicState {
   status: LocalMusicStatus
   trackId: string | null
@@ -19,6 +48,7 @@ export interface LocalMusicState {
   volume: number
   bpm: number
   mood: MusicMood | null
+  mode: PlaybackMode
   error: string
 }
 
@@ -43,6 +73,7 @@ export type LocalMusicCommand =
   | { type: 'previous' }
   | { type: 'seek'; position: number }
   | { type: 'volume'; volume: number }
+  | { type: 'setMode'; mode: PlaybackMode }
   | { type: 'requestState' }
 
 export const MUSIC_COMMAND_EVENT = 'qiling-music-command'
@@ -56,6 +87,7 @@ export interface StoredPlayerState {
   version: 1
   currentId: string | null
   volume: number
+  mode: PlaybackMode
 }
 
 export const DEFAULT_MUSIC_VOLUME = 0.8
@@ -65,7 +97,10 @@ export function clampVolume(value: unknown): number {
   return Math.max(0, Math.min(1, numeric))
 }
 
-export function defaultLocalMusicState(volume = DEFAULT_MUSIC_VOLUME): LocalMusicState {
+export function defaultLocalMusicState(
+  volume = DEFAULT_MUSIC_VOLUME,
+  mode: PlaybackMode = DEFAULT_PLAYBACK_MODE,
+): LocalMusicState {
   return {
     status: 'idle',
     trackId: null,
@@ -75,6 +110,7 @@ export function defaultLocalMusicState(volume = DEFAULT_MUSIC_VOLUME): LocalMusi
     volume,
     bpm: 0,
     mood: null,
+    mode,
     error: '',
   }
 }
@@ -101,6 +137,7 @@ export function parseLocalMusicState(value: unknown): LocalMusicState | null {
     volume: clampVolume(record.volume),
     bpm: Math.max(0, number(record.bpm)),
     mood,
+    mode: parsePlaybackMode(record.mode),
     error: typeof record.error === 'string' ? record.error : '',
   }
 }
@@ -133,6 +170,10 @@ export function parseLocalMusicCommand(value: unknown): LocalMusicCommand | null
         ? { type: 'volume', volume: clampVolume(volume) }
         : null
     }
+    case 'setMode': {
+      const mode = PLAYBACK_MODES.find((item) => item === record.mode)
+      return mode ? { type: 'setMode', mode } : null
+    }
     default:
       return null
   }
@@ -153,6 +194,7 @@ export function loadPlayerState(): StoredPlayerState {
     version: 1,
     currentId: null,
     volume: DEFAULT_MUSIC_VOLUME,
+    mode: DEFAULT_PLAYBACK_MODE,
   }
   if (!store) return fallback
   try {
@@ -163,6 +205,7 @@ export function loadPlayerState(): StoredPlayerState {
       version: 1,
       currentId: typeof parsed.currentId === 'string' && parsed.currentId ? parsed.currentId : null,
       volume: clampVolume(parsed.volume),
+      mode: parsePlaybackMode(parsed.mode),
     }
   } catch {
     return fallback
@@ -179,6 +222,7 @@ export function savePlayerState(state: StoredPlayerState): void {
         version: 1,
         currentId: typeof state.currentId === 'string' && state.currentId ? state.currentId : null,
         volume: clampVolume(state.volume),
+        mode: parsePlaybackMode(state.mode),
       }),
     )
   } catch {

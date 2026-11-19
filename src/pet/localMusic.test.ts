@@ -1,12 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  DEFAULT_PLAYBACK_MODE,
+  PLAYBACK_MODES,
   PLAYER_STORAGE_KEY,
   clampVolume,
   defaultLocalMusicState,
   formatClock,
   loadPlayerState,
+  nextPlaybackMode,
   parseLocalMusicCommand,
   parseLocalMusicState,
+  parsePlaybackMode,
+  playbackModeLabel,
   savePlayerState,
 } from './localMusic'
 
@@ -43,11 +48,13 @@ describe('曲库播放契约', () => {
       volume: 0.4,
       bpm: 120,
       mood: 'groove',
+      mode: 'repeat-one',
       error: '',
     })
     expect(state?.status).toBe('playing')
     expect(state?.mood).toBe('groove')
     expect(state?.volume).toBeCloseTo(0.4)
+    expect(state?.mode).toBe('repeat-one')
     expect(parseLocalMusicState({ status: 'dancing' })).toBeNull()
     expect(parseLocalMusicState(null)).toBeNull()
   })
@@ -68,21 +75,34 @@ describe('曲库播放契约', () => {
       volume: 1,
     })
     expect(parseLocalMusicCommand({ type: 'volume', volume: 'loud' })).toBeNull()
+    expect(parseLocalMusicCommand({ type: 'setMode', mode: 'repeat-all' })).toEqual({
+      type: 'setMode',
+      mode: 'repeat-all',
+    })
+    expect(parseLocalMusicCommand({ type: 'setMode', mode: 'shuffle' })).toBeNull()
+    expect(parseLocalMusicCommand({ type: 'setMode' })).toBeNull()
     expect(parseLocalMusicCommand({ type: 'dance' })).toBeNull()
     expect(parseLocalMusicCommand(null)).toBeNull()
   })
 
   it('persists and restores the last track and volume', () => {
-    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.3 })
+    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.3, mode: 'repeat-all' })
     const loaded = loadPlayerState()
     expect(loaded.currentId).toBe('track-1')
     expect(loaded.volume).toBeCloseTo(0.3)
+    expect(loaded.mode).toBe('repeat-all')
     expect(localStorage.getItem(PLAYER_STORAGE_KEY)).toContain('track-1')
+    expect(localStorage.getItem(PLAYER_STORAGE_KEY)).toContain('repeat-all')
   })
 
   it('falls back when the stored player state is broken', () => {
     localStorage.setItem(PLAYER_STORAGE_KEY, '{')
-    expect(loadPlayerState()).toEqual({ version: 1, currentId: null, volume: 0.8 })
+    expect(loadPlayerState()).toEqual({
+      version: 1,
+      currentId: null,
+      volume: 0.8,
+      mode: 'sequential',
+    })
   })
 
   it('clamps volume into 0..1', () => {
@@ -104,6 +124,39 @@ describe('曲库播放契约', () => {
     const state = defaultLocalMusicState()
     expect(state.status).toBe('idle')
     expect(state.trackId).toBeNull()
+    expect(state.mode).toBe(DEFAULT_PLAYBACK_MODE)
     expect(state.error).toBe('')
+  })
+
+  it('旧播放器记录缺 mode 字段时按顺序播放', () => {
+    localStorage.setItem(
+      PLAYER_STORAGE_KEY,
+      JSON.stringify({ version: 1, currentId: 'track-9', volume: 0.5 }),
+    )
+    const loaded = loadPlayerState()
+    expect(loaded.currentId).toBe('track-9')
+    expect(loaded.mode).toBe('sequential')
+  })
+
+  it('轮换播放模式并给出中文名', () => {
+    expect(PLAYBACK_MODES).toEqual(['sequential', 'repeat-one', 'repeat-all'])
+    expect(nextPlaybackMode('sequential')).toBe('repeat-one')
+    expect(nextPlaybackMode('repeat-one')).toBe('repeat-all')
+    expect(nextPlaybackMode('repeat-all')).toBe('sequential')
+    expect(playbackModeLabel('sequential')).toBe('顺序播放')
+    expect(playbackModeLabel('repeat-one')).toBe('单曲循环')
+    expect(playbackModeLabel('repeat-all')).toBe('列表循环')
+  })
+
+  it('非法模式输入回落到顺序播放', () => {
+    expect(parsePlaybackMode('shuffle')).toBe('sequential')
+    expect(parsePlaybackMode(undefined)).toBe('sequential')
+    expect(parsePlaybackMode(null)).toBe('sequential')
+    expect(parsePlaybackMode('repeat-one')).toBe('repeat-one')
+  })
+
+  it('状态 payload 缺 mode 时回落到顺序播放', () => {
+    const parsed = parseLocalMusicState({ status: 'paused' })
+    expect(parsed?.mode).toBe('sequential')
   })
 })

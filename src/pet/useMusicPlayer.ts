@@ -55,9 +55,10 @@ export function useMusicPlayer(options: {
   progress?: boolean
 }): MusicPlayerBridge {
   const native = options.enabled && inTauri()
-  const [state, setState] = useState<LocalMusicState>(() =>
-    defaultLocalMusicState(loadPlayerState().volume),
-  )
+  const [state, setState] = useState<LocalMusicState>(() => {
+    const stored = loadPlayerState()
+    return defaultLocalMusicState(stored.volume, stored.mode)
+  })
   const [download, setDownload] = useState<MusicDownload | null>(null)
   const [connected, setConnected] = useState(false)
 
