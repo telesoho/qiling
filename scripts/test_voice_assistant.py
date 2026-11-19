@@ -18,6 +18,7 @@ from voice_assistant import (
     is_narration_question,
     is_wake_word_transcript,
     keyword_from_result,
+    music_voice_intent,
     load_pypinyin,
     parse_command,
     split_final_token,
@@ -882,6 +883,54 @@ class VoiceFlowTests(unittest.TestCase):
         )
         self.assertEqual(flow.state, "settle")
         self.assertEqual([event for event in events if event.get("barge_in")], [])
+
+    def test_builtin_music_commands_are_matched_exactly(self):
+        for phrase in [
+            "播放音乐",
+            "放音乐",
+            "放首歌",
+            "来首歌",
+            "播放歌曲",
+            "放点音乐",
+            "请帮我播放音乐",
+            "播放音乐吧",
+            "嗯，播放音乐。",
+        ]:
+            self.assertEqual(music_voice_intent(phrase), "play", phrase)
+        for phrase in [
+            "不要播放音乐",
+            "别播放音乐",
+            "不用播放音乐",
+            "今天天气怎么样",
+        ]:
+            self.assertIsNone(music_voice_intent(phrase), phrase)
+
+    def test_a_short_music_command_takes_the_floor_while_the_pet_speaks(self):
+        flow, asr, events = self._speaking_flow()
+
+        # Three characters would normally be swallowed by the four-character
+        # barge-in gate; the music table must take the floor instead.
+        flow._finish_barge("放音乐", 2.5)
+
+        self.assertEqual(
+            [event for event in events if event["type"] == "stop_playback"],
+            [{"type": "stop_playback"}],
+        )
+        barge = [event for event in events if event.get("barge_in")]
+        self.assertEqual(len(barge), 1)
+        self.assertEqual(barge[0]["text"], "放音乐")
+        self.assertEqual(flow.state, "responding")
+
+    def test_negated_music_speech_stays_ordinary_barge_in(self):
+        flow, asr, events = self._speaking_flow()
+
+        flow._finish_barge("不要播放音乐", 2.5)
+
+        # 否定句是普通对话：可以打断说话，但不能被当成音乐口令去停音乐。
+        self.assertNotIn({"type": "stop_playback"}, events)
+        barge = [event for event in events if event.get("barge_in")]
+        self.assertEqual(len(barge), 1)
+        self.assertEqual(barge[0]["text"], "不要播放音乐")
 
     def test_barge_evidence_ignores_readings_of_the_pet_own_voice(self):
         played = "今天天气不错，适合出门散步。"

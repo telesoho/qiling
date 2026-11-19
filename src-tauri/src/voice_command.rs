@@ -42,6 +42,8 @@ pub enum VoiceOutcome {
     Ambiguous(Vec<MatchedAction>),
     /// A legacy command that V1 intentionally keeps out of the voice entry.
     Guidance(UnsupportedCommand),
+    /// A built-in pet command; handled by the voice runtime, not a client.
+    Music(MusicIntent),
     /// Not a voice command: keep the usual conversation flow.
     Conversation,
 }
@@ -50,6 +52,40 @@ pub enum VoiceOutcome {
 pub enum UnsupportedCommand {
     /// VS Code selection explanation is still a manual setting-page action.
     SelectionExplanation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MusicIntent {
+    Play,
+}
+
+impl MusicIntent {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Play => "play",
+        }
+    }
+
+    fn from_id(value: &str) -> Option<Self> {
+        match value {
+            "play" => Some(Self::Play),
+            _ => None,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct MusicCommandEntry {
+    id: String,
+    canonical: String,
+    #[serde(default)]
+    aliases: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct MusicCommandTable {
+    #[serde(default)]
+    intents: Vec<MusicCommandEntry>,
 }
 
 /// Local commands that are handled by the voice runtime itself. A client must
@@ -141,6 +177,47 @@ pub(crate) fn is_reserved_example(text: &str) -> bool {
     RESERVED_COMMANDS
         .iter()
         .any(|command| text.contains(command))
+        || match_music_intent(text).is_some()
+}
+
+fn music_commands() -> &'static [(MusicIntent, Vec<String>)] {
+    static TABLE: std::sync::OnceLock<Vec<(MusicIntent, Vec<String>)>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let raw = include_str!("../../scripts/music_voice_commands.json");
+        let table: MusicCommandTable =
+            serde_json::from_str(raw).expect("music_voice_commands.json must be valid");
+        table
+            .intents
+            .into_iter()
+            .filter_map(|entry| {
+                let intent = MusicIntent::from_id(&entry.id)?;
+                let mut phrases = Vec::with_capacity(entry.aliases.len() + 1);
+                phrases.push(spoken_key(&entry.canonical));
+                phrases.extend(entry.aliases.iter().map(|alias| spoken_key(alias)));
+                phrases.retain(|phrase| !phrase.is_empty());
+                Some((intent, phrases))
+            })
+            .collect()
+    })
+}
+
+/// Match a built-in music command before the negation gate. Exact normalized
+/// phrases only; "不要播放音乐" therefore stays a normal conversation.
+pub(crate) fn match_music_intent(input: &str) -> Option<MusicIntent> {
+    let text = spoken_key(input);
+    if text.is_empty() {
+        return None;
+    }
+    let variants = text_variants(&text);
+    for (intent, phrases) in music_commands() {
+        if phrases
+            .iter()
+            .any(|phrase| variants.iter().any(|variant| variant == phrase))
+        {
+            return Some(*intent);
+        }
+    }
+    None
 }
 
 pub(crate) fn contains_negation(text: &str) -> bool {
@@ -150,7 +227,16 @@ pub(crate) fn contains_negation(text: &str) -> bool {
 /// Classify one final speech transcript against the available commands.
 pub fn match_transcript(actions: &[AvailableAction], input: &str) -> VoiceOutcome {
     let text = spoken_key(input);
-    if text.is_empty() || contains_negation(&text) {
+    if text.is_empty() {
+        return VoiceOutcome::Conversation;
+    }
+    // Built-in pet commands are matched before the negation gate so that
+    // "停止播放" can be a music command while "不要停止播放" still falls
+    // through to normal conversation.
+    if let Some(intent) = match_music_intent(&text) {
+        return VoiceOutcome::Music(intent);
+    }
+    if contains_negation(&text) {
         return VoiceOutcome::Conversation;
     }
 
@@ -427,8 +513,9 @@ fn is_punctuation(character: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ambiguity_text, classify, guidance, match_transcript, spoken_key, AvailableAction,
-        MatchedAction, UnsupportedCommand, VoiceCommand, VoiceOutcome,
+        ambiguity_text, classify, guidance, is_reserved_example, match_music_intent,
+        match_transcript, spoken_key, AvailableAction, MatchedAction, MusicIntent,
+        UnsupportedCommand, VoiceCommand, VoiceOutcome,
     };
 
     fn action(
@@ -632,6 +719,56 @@ mod tests {
             match_transcript(&[], "解释当前选区"),
             VoiceOutcome::Guidance(UnsupportedCommand::SelectionExplanation)
         );
+    }
+
+    #[test]
+    fn matches_builtin_music_commands_and_their_aliases() {
+        for phrase in [
+            "播放音乐",
+            "放音乐",
+            "放首歌",
+            "来首歌",
+            "播放歌曲",
+            "放点音乐",
+            "请帮我播放音乐",
+            "播放音乐吧",
+            "嗯，播放音乐。",
+        ] {
+            assert_eq!(
+                match_transcript(&[], phrase),
+                VoiceOutcome::Music(MusicIntent::Play),
+                "{phrase}"
+            );
+        }
+    }
+
+    #[test]
+    fn negated_music_commands_stay_conversation() {
+        for phrase in ["不要播放音乐", "别播放音乐", "不用播放音乐", "不想播放音乐"]
+        {
+            assert_eq!(
+                match_transcript(&[demo(true)], phrase),
+                VoiceOutcome::Conversation,
+                "{phrase}"
+            );
+        }
+    }
+
+    #[test]
+    fn builtin_music_commands_win_over_client_examples() {
+        let client = action(
+            "com.example.music",
+            "音乐客户端",
+            "music.play",
+            Some(&["播放音乐", "放音乐"]),
+            true,
+        );
+        assert!(is_reserved_example("播放音乐"));
+        assert_eq!(
+            match_transcript(&[client], "播放音乐"),
+            VoiceOutcome::Music(MusicIntent::Play)
+        );
+        assert_eq!(match_music_intent("放首歌"), Some(MusicIntent::Play));
     }
 
     #[test]

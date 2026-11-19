@@ -14,8 +14,8 @@ mod voice;
 mod voice_assistant;
 mod voice_command;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -30,6 +30,34 @@ const PET_FALLBACK_W: f64 = 210.0;
 const PET_FALLBACK_H: f64 = 270.0;
 const BUBBLE_GAP: f64 = 16.0;
 const TRAY_ID: &str = "qiling-tray";
+
+#[derive(Default)]
+struct MusicVoiceRequests {
+    next: AtomicU64,
+    latest: Mutex<Option<u64>>,
+}
+
+impl MusicVoiceRequests {
+    fn issue(&self) -> u64 {
+        let request_id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut latest) = self.latest.lock() {
+            *latest = Some(request_id);
+        }
+        request_id
+    }
+
+    fn accept(&self, request_id: u64) -> bool {
+        let Ok(mut latest) = self.latest.lock() else {
+            return false;
+        };
+        if *latest == Some(request_id) {
+            *latest = None;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 pub struct AppState {
     pet_placed: AtomicBool,
@@ -48,6 +76,8 @@ pub struct AppState {
     music: Arc<music::MusicSense>,
     /// Local/remote song library used by the library player.
     music_library: Arc<music_library::MusicLibraryStore>,
+    /// Latest built-in music voice request waiting for a page result.
+    music_voice: Arc<MusicVoiceRequests>,
 }
 
 fn place_pet(pet: &WebviewWindow) {
@@ -753,6 +783,25 @@ async fn invoke_client_action(
     }
 }
 
+/// Speak the page's result for the latest built-in music command. Results for
+/// superseded requests are discarded without touching the speakers.
+#[tauri::command]
+fn qiling_music_voice_result(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: u64,
+    line: String,
+) -> Result<(), String> {
+    if !state.music_voice.accept(request_id) {
+        return Ok(());
+    }
+    let text = line.trim();
+    if text.is_empty() || text.chars().count() > 200 {
+        return Err("invalid_music_voice_line".into());
+    }
+    speak_text(&app, &*state, text)
+}
+
 #[tauri::command]
 async fn qiling_voice_assistant_respond(
     app: AppHandle,
@@ -804,6 +853,19 @@ async fn qiling_voice_assistant_respond(
         voice_command::VoiceOutcome::Guidance(command) => {
             eprintln!("[Voice Command] outcome=guidance");
             return speak_text(&app, &*state, voice_command::guidance(command));
+        }
+        voice_command::VoiceOutcome::Music(intent) => {
+            let request_id = state.music_voice.issue();
+            eprintln!(
+                "[Voice Command] outcome=music intent={} request={request_id}",
+                intent.id()
+            );
+            app.emit(
+                "qiling-music-voice",
+                serde_json::json!({ "requestId": request_id, "intent": intent.id() }),
+            )
+            .map_err(|error| format!("music_voice_dispatch_failed:{error}"))?;
+            return Ok(());
         }
         voice_command::VoiceOutcome::Conversation => {}
     }
@@ -1156,6 +1218,7 @@ fn main() {
                     music_library_path,
                     music_cache_dir,
                 )),
+                music_voice: Arc::new(MusicVoiceRequests::default()),
             });
             if let Some(pet) = app.get_webview_window("pet") {
                 place_pet(&pet);
@@ -1251,6 +1314,7 @@ fn main() {
             qiling_voice_assistant_spoken,
             qiling_voice_assistant_stop,
             qiling_voice_assistant_respond,
+            qiling_music_voice_result,
             spirit_start_pairing,
             spirit_pending_pairings,
             spirit_approve_pairing,

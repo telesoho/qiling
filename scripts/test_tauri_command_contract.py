@@ -1,3 +1,4 @@
+import json
 import re
 import unittest
 from pathlib import Path
@@ -208,6 +209,56 @@ class TauriCommandContractTests(unittest.TestCase):
                 self.assertRegex(permissions, rf'"{re.escape(command)}"')
         self.assertIn("allow-pet-pack-commands", capability)
         self.assertRegex(capability, r'"windows"\s*:\s*\["packs"\]')
+
+
+    def test_music_voice_result_command_is_registered_and_allowed(self):
+        local = (ROOT / "src/pet/useLocalMusic.ts").read_text(encoding="utf-8")
+        music_voice = (ROOT / "src/pet/musicVoice.ts").read_text(encoding="utf-8")
+        rust = (ROOT / "src-tauri/src/main.rs").read_text(encoding="utf-8")
+        permissions = (ROOT / "src-tauri/permissions/app.toml").read_text(
+            encoding="utf-8"
+        )
+        command = "qiling_music_voice_result"
+
+        self.assertRegex(local, rf"invoke\(\s*['\"]{re.escape(command)}['\"]")
+        self.assertRegex(rust, rf"fn {re.escape(command)}\s*\(")
+        self.assertRegex(
+            rust,
+            rf"generate_handler!\s*\[[\s\S]*?\b{re.escape(command)}\b",
+        )
+        self.assertRegex(permissions, rf'"{re.escape(command)}"')
+        # Rust 发事件、页面监听同一个事件名，台词才回得去。
+        self.assertIn("qiling-music-voice", rust)
+        self.assertIn("qiling-music-voice", music_voice)
+
+    def test_music_voice_command_table_is_shared_by_rust_and_python(self):
+        rust = (ROOT / "src-tauri/src/voice_command.rs").read_text(encoding="utf-8")
+        python_voice = (ROOT / "scripts/voice_assistant.py").read_text(
+            encoding="utf-8"
+        )
+        config = (ROOT / "src-tauri/tauri.conf.json").read_text(encoding="utf-8")
+        table = json.loads(
+            (ROOT / "scripts/music_voice_commands.json").read_text(encoding="utf-8")
+        )
+
+        self.assertEqual(table["version"], 1)
+        play = next(item for item in table["intents"] if item["id"] == "play")
+        self.assertEqual(play["canonical"], "播放音乐")
+        self.assertIn("放音乐", play["aliases"])
+        # 编译期嵌入与运行期读取必须指向同一份文件，否则两侧口令会漂移。
+        self.assertIn(
+            'include_str!("../../scripts/music_voice_commands.json")', rust
+        )
+        self.assertIn(
+            'MUSIC_VOICE_PATH = Path(__file__).with_name("music_voice_commands.json")',
+            python_voice,
+        )
+        # 打包后 Python 只能看见 bundle resources 里的那份。
+        self.assertIn(
+            '"../scripts/music_voice_commands.json": "qiling/music_voice_commands.json"',
+            config,
+        )
+
 
 
 if __name__ == "__main__":

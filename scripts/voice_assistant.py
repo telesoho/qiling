@@ -132,6 +132,87 @@ def spoken_text(text: str) -> str:
     )
 
 
+MUSIC_VOICE_PATH = Path(__file__).with_name("music_voice_commands.json")
+MUSIC_VOICE_POLITE_PREFIXES = (
+    "请帮我",
+    "帮我",
+    "麻烦",
+    "请",
+    "能不能",
+    "可以",
+    "给我",
+    "你",
+    "嗯",
+    "呃",
+    "那个",
+    "就是",
+)
+MUSIC_VOICE_TRAILING_PARTICLES = ("好吗", "行吗", "谢谢", "吧", "啊", "呀", "哦", "嗯")
+_MUSIC_VOICE_PHRASES: dict[str, tuple[str, ...]] | None = None
+
+
+def _load_music_voice_phrases() -> dict[str, tuple[str, ...]]:
+    """Load the shared table once; a missing table only disables the shortcut."""
+    global _MUSIC_VOICE_PHRASES
+    if _MUSIC_VOICE_PHRASES is not None:
+        return _MUSIC_VOICE_PHRASES
+    phrases: dict[str, tuple[str, ...]] = {}
+    try:
+        payload = json.loads(MUSIC_VOICE_PATH.read_text(encoding="utf-8"))
+        for entry in payload.get("intents", []):
+            intent = str(entry.get("id", ""))
+            aliases = entry.get("aliases")
+            if not isinstance(aliases, list):
+                aliases = []
+            values = [entry.get("canonical", ""), *aliases]
+            normalized = tuple(
+                phrase for phrase in (spoken_text(value) for value in values) if phrase
+            )
+            if intent and normalized:
+                phrases[intent] = normalized
+    except (OSError, ValueError, TypeError) as error:
+        LOGGER.warning("Music voice command table unavailable: %s", error)
+    _MUSIC_VOICE_PHRASES = phrases
+    return phrases
+
+
+def _music_voice_variants(heard: str) -> list[str]:
+    variants = [heard]
+    current = heard
+    changed = True
+    while changed:
+        changed = False
+        for prefix in MUSIC_VOICE_POLITE_PREFIXES:
+            if current.startswith(prefix) and len(current) > len(prefix):
+                current = current[len(prefix) :]
+                variants.append(current)
+                changed = True
+                break
+    for _ in range(4):
+        for particle in MUSIC_VOICE_TRAILING_PARTICLES:
+            if current.endswith(particle) and len(current) > len(particle):
+                current = current[: -len(particle)]
+                variants.append(current)
+                break
+        else:
+            break
+    return variants
+
+
+def music_voice_intent(text: str) -> str | None:
+    """Return a built-in music intent for an exact normalized phrase."""
+    heard = spoken_text(text)
+    if not heard:
+        return None
+    # Exact matching already rejects negated sentences ("不要播放音乐"); a
+    # blanket negation guard would also reject legitimate aliases like "别放了".
+    variants = _music_voice_variants(heard)
+    for intent, phrases in _load_music_voice_phrases().items():
+        if any(variant == phrase for variant in variants for phrase in phrases):
+            return intent
+    return None
+
+
 def common_subsequence_length(left: str, right: str) -> int:
     """Longest common subsequence length, small inputs only (two short sentences)."""
     if not left or not right:
@@ -1186,6 +1267,15 @@ class VoiceFlow:
         if is_wake_word_transcript(text, self.wake_word):
             LOGGER.info("Wake word heard while the pet speaks: %s", text)
             self._begin_wake_acknowledgment(current_time)
+            return
+        music_intent = music_voice_intent(text)
+        if music_intent:
+            # Music commands are short ("放音乐" is three characters) and would be
+            # swallowed by the barge-in length gate below. They own the floor, so
+            # stop the voice first and forward the transcript to the Rust matcher.
+            LOGGER.info("Music command while the pet speaks (%s): %s", music_intent, text)
+            self._stop_playback(current_time, text)
+            self._accept_barge(text, current_time)
             return
         if self._echo_unreliable():
             # Neither the reading nor what is left after removing the line can be

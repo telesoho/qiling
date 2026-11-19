@@ -1,0 +1,119 @@
+/**
+ * 音乐语音口令的纯决策层。
+ *
+ * Rust 只负责识别意图并下发请求；这里把「意图 + 播放器快照」翻译成
+ * 「播放器命令 + 台词」。真正的播放、模式和状态都由 LocalMusicPlayer 负责，
+ * 所以门控与台词可以脱离音频在单测里验证。
+ */
+import type { LocalMusicCommand, LocalMusicStatus, PlaybackMode } from './localMusic'
+import type { MusicTrackView } from './musicLibrary'
+
+export const MUSIC_VOICE_EVENT = 'qiling-music-voice'
+
+export const MUSIC_VOICE_INTENTS = ['play', 'next', 'stop', 'repeat-one', 'repeat-all'] as const
+
+export type MusicVoiceIntent = (typeof MUSIC_VOICE_INTENTS)[number]
+
+export interface MusicVoiceRequest {
+  requestId: number
+  intent: MusicVoiceIntent
+}
+
+/** 校验 Rust 下发的事件载荷；旧版本或损坏的载荷直接丢弃。 */
+export function parseMusicVoiceRequest(value: unknown): MusicVoiceRequest | null {
+  if (typeof value !== 'object' || value === null) return null
+  const record = value as Record<string, unknown>
+  const intent = MUSIC_VOICE_INTENTS.find((item) => item === record.intent)
+  const requestId = record.requestId
+  if (
+    !intent ||
+    typeof requestId !== 'number' ||
+    !Number.isSafeInteger(requestId) ||
+    requestId <= 0
+  ) {
+    return null
+  }
+  return { requestId, intent }
+}
+
+export interface MusicVoiceTrack {
+  id: string
+  name: string
+  /** 本地文件还在或网络歌曲已缓存；不可用的曲目不能作为播放目标。 */
+  available: boolean
+}
+
+/** 规划口令时需要的只读快照；tracks 按曲库顺序。 */
+export interface MusicVoiceSnapshot {
+  status: LocalMusicStatus
+  mode: PlaybackMode
+  currentId: string | null
+  tracks: MusicVoiceTrack[]
+}
+
+export interface MusicVoicePlan {
+  /** 需要播放器执行的动作；没有动作时只说话或不说话。 */
+  command: LocalMusicCommand | null
+  line: string
+}
+
+const EMPTY_LIBRARY_LINE = '曲库是空的，先在曲库窗口添加音乐'
+const ALREADY_PLAYING_LINE = '已经在播放了'
+
+/** 曲目显示名：优先曲目名，缺省时用文件名（去掉路径、查询串与 hash）。 */
+export function musicTrackDisplayName(track: Pick<MusicTrackView, 'name' | 'location'>): string {
+  const name = track.name.trim()
+  if (name) return name
+  const withoutQuery = track.location.split(/[?#]/)[0] ?? track.location
+  const base = withoutQuery.split(/[\\/]/).pop() ?? ''
+  if (!base) return '这首歌'
+  try {
+    return decodeURIComponent(base) || base
+  } catch {
+    return base
+  }
+}
+
+function quoted(track: MusicVoiceTrack): string {
+  return `《${track.name || '这首歌'}》`
+}
+
+/**
+ * 把一条音乐口令规划成播放器命令和台词。
+ *
+ * - 空曲库优先于任何状态门控。
+ * - loading 是过渡态：忽略口令，不说也不做。
+ * - error 按 idle 处理；paused 只续播，不重新加载曲目。
+ * - 返回 null 表示这一轮完全不响应。
+ */
+export function planMusicVoiceCommand(
+  intent: MusicVoiceIntent,
+  snapshot: MusicVoiceSnapshot,
+): MusicVoicePlan | null {
+  const first = snapshot.tracks.find((track) => track.available) ?? snapshot.tracks[0]
+  if (!first) {
+    return { command: null, line: EMPTY_LIBRARY_LINE }
+  }
+  if (snapshot.status === 'loading') return null
+  if (intent !== 'play') return null
+
+  const current = snapshot.currentId
+    ? (snapshot.tracks.find(
+        (track) => track.id === snapshot.currentId && track.available,
+      ) ?? null)
+    : null
+
+  if (snapshot.status === 'playing') {
+    return { command: null, line: ALREADY_PLAYING_LINE }
+  }
+  if (snapshot.status === 'paused') {
+    if (current) {
+      return { command: { type: 'resume' }, line: `好，继续${quoted(current)}` }
+    }
+    return { command: { type: 'play' }, line: `好，播放${quoted(first)}` }
+  }
+  if (current) {
+    return { command: { type: 'playTrack', id: current.id }, line: `好，播放${quoted(current)}` }
+  }
+  return { command: { type: 'play' }, line: `好，播放${quoted(first)}` }
+}

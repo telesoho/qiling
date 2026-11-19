@@ -106,6 +106,35 @@ export class LocalMusicPlayer {
     this.tuning = tuning
   }
 
+  /** Read-only snapshot used by the voice layer; it never mutates playback. */
+  snapshot(): { status: LocalMusicStatus; currentId: string | null; mode: PlaybackMode } {
+    // 重启后 current 还没载入，但手动停止记得的曲目在持久化里；语音层需要它
+    // 来区分“从这首重播”和“从第一首开始”。自然播完时持久化已被清空。
+    return {
+      status: this.status,
+      currentId: this.current?.id ?? loadPlayerState().currentId,
+      mode: this.mode,
+    }
+  }
+
+  /** Execute one command and wait for the state transition when it is async. */
+  async execute(command: LocalMusicCommand): Promise<LocalMusicStatus> {
+    switch (command.type) {
+      case 'play':
+        await this.playFromLibrary()
+        break
+      case 'playTrack':
+        await this.playTrack(command.id)
+        break
+      case 'resume':
+        await this.resume()
+        break
+      default:
+        this.handleCommand(command)
+    }
+    return this.status
+  }
+
   handleCommand(command: LocalMusicCommand): void {
     switch (command.type) {
       case 'play':
@@ -113,6 +142,9 @@ export class LocalMusicPlayer {
         break
       case 'playTrack':
         void this.playTrack(command.id)
+        break
+      case 'resume':
+        void this.resume()
         break
       case 'pause':
         this.pause()
@@ -390,9 +422,9 @@ export class LocalMusicPlayer {
     this.emitProgress()
   }
 
-  private resume(): void {
+  private async resume(): Promise<void> {
     if (this.status === 'idle' || this.status === 'error') {
-      void this.playFromLibrary()
+      await this.playFromLibrary()
       return
     }
     if (this.status !== 'paused' || !this.audio) return
@@ -404,26 +436,25 @@ export class LocalMusicPlayer {
     if (context && context.state === 'suspended') {
       void context.resume().catch(() => {})
     }
-    this.audio
-      .play()
-      .then(() => {
-        if (generation !== this.generation || this.disposed) return
-        this.status = 'playing'
-        this.error = ''
-        this.startTicker()
-        this.publishState()
-      })
-      .catch((error) => {
-        if (generation !== this.generation || this.disposed) return
-        this.fail(playError(error))
-      })
+    try {
+      await this.audio.play()
+    } catch (error) {
+      if (generation !== this.generation || this.disposed) return
+      this.fail(playError(error))
+      return
+    }
+    if (generation !== this.generation || this.disposed) return
+    this.status = 'playing'
+    this.error = ''
+    this.startTicker()
+    this.publishState()
   }
 
   private toggle(): void {
     if (this.status === 'playing') {
       this.pause()
     } else if (this.status === 'paused') {
-      this.resume()
+      void this.resume()
     } else if (this.status === 'idle' || this.status === 'error') {
       void this.playFromLibrary()
     }

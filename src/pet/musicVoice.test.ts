@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest'
+import {
+  MUSIC_VOICE_INTENTS,
+  musicTrackDisplayName,
+  parseMusicVoiceRequest,
+  planMusicVoiceCommand,
+  type MusicVoiceSnapshot,
+} from './musicVoice'
+
+const tracks = [
+  { id: 'track-a', name: '晴天', available: true },
+  { id: 'track-b', name: '七里香', available: true },
+]
+
+function snapshot(overrides: Partial<MusicVoiceSnapshot> = {}): MusicVoiceSnapshot {
+  return {
+    status: 'idle',
+    mode: 'sequential',
+    currentId: null,
+    tracks,
+    ...overrides,
+  }
+}
+
+describe('parseMusicVoiceRequest', () => {
+  it('accepts every built-in intent with a positive request id', () => {
+    for (const intent of MUSIC_VOICE_INTENTS) {
+      expect(parseMusicVoiceRequest({ requestId: 7, intent })).toEqual({
+        requestId: 7,
+        intent,
+      })
+    }
+  })
+
+  it('rejects missing, unknown or malformed payloads', () => {
+    expect(parseMusicVoiceRequest(null)).toBeNull()
+    expect(parseMusicVoiceRequest({ requestId: 1, intent: 'dance' })).toBeNull()
+    expect(parseMusicVoiceRequest({ requestId: 0, intent: 'play' })).toBeNull()
+    expect(parseMusicVoiceRequest({ requestId: 1.5, intent: 'play' })).toBeNull()
+    expect(parseMusicVoiceRequest({ intent: 'play' })).toBeNull()
+  })
+})
+
+describe('musicTrackDisplayName', () => {
+  it('falls back to the file name when a track has no name', () => {
+    expect(musicTrackDisplayName({ name: '', location: '/music/晴天.mp3' })).toBe(
+      '晴天.mp3',
+    )
+    expect(
+      musicTrackDisplayName({
+        name: '',
+        location: 'https://example.com/a/%E4%B8%83%E9%87%8C%E9%A6%99.mp3?token=1',
+      }),
+    ).toBe('七里香.mp3')
+  })
+})
+
+describe('planMusicVoiceCommand', () => {
+  it('explains an empty library before any playback gate', () => {
+    expect(
+      planMusicVoiceCommand('play', snapshot({ tracks: [], status: 'playing' })),
+    ).toEqual({
+      command: null,
+      line: '曲库是空的，先在曲库窗口添加音乐',
+    })
+  })
+
+  it('ignores every command while the player is loading', () => {
+    expect(planMusicVoiceCommand('play', snapshot({ status: 'loading' }))).toBeNull()
+  })
+
+  it('does not interrupt a track that is already playing', () => {
+    expect(
+      planMusicVoiceCommand(
+        'play',
+        snapshot({ status: 'playing', currentId: 'track-a' }),
+      ),
+    ).toEqual({ command: null, line: '已经在播放了' })
+  })
+
+  it('resumes the paused track instead of reloading it', () => {
+    expect(
+      planMusicVoiceCommand(
+        'play',
+        snapshot({ status: 'paused', currentId: 'track-a' }),
+      ),
+    ).toEqual({ command: { type: 'resume' }, line: '好，继续《晴天》' })
+  })
+
+  it('falls back to the first available track when the paused track disappeared', () => {
+    expect(
+      planMusicVoiceCommand(
+        'play',
+        snapshot({ status: 'paused', currentId: 'missing' }),
+      ),
+    ).toEqual({ command: { type: 'play' }, line: '好，播放《晴天》' })
+  })
+
+  it('replays the remembered track from the start after a manual stop', () => {
+    expect(
+      planMusicVoiceCommand('play', snapshot({ currentId: 'track-b' })),
+    ).toEqual({
+      command: { type: 'playTrack', id: 'track-b' },
+      line: '好，播放《七里香》',
+    })
+  })
+
+  it('starts from the first track after a natural end', () => {
+    expect(planMusicVoiceCommand('play', snapshot())).toEqual({
+      command: { type: 'play' },
+      line: '好，播放《晴天》',
+    })
+  })
+
+  it('treats a failed player like an idle one', () => {
+    expect(
+      planMusicVoiceCommand(
+        'play',
+        snapshot({ status: 'error', currentId: 'track-a' }),
+      ),
+    ).toEqual({
+      command: { type: 'playTrack', id: 'track-a' },
+      line: '好，播放《晴天》',
+    })
+  })
+
+  it('ignores an unavailable remembered track and starts from the first available one', () => {
+    const unavailable = [
+      { id: 'track-a', name: '晴天', available: false },
+      { id: 'track-b', name: '七里香', available: true },
+    ]
+
+    expect(
+      planMusicVoiceCommand(
+        'play',
+        snapshot({ tracks: unavailable, currentId: 'track-a' }),
+      ),
+    ).toEqual({ command: { type: 'play' }, line: '好，播放《七里香》' })
+  })
+
+  it('does not handle intents that are not implemented yet', () => {
+    expect(planMusicVoiceCommand('next', snapshot({ currentId: 'track-a' }))).toBeNull()
+  })
+})

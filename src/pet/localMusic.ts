@@ -66,6 +66,7 @@ export interface LocalMusicSense {
 export type LocalMusicCommand =
   | { type: 'play' }
   | { type: 'playTrack'; id: string }
+  | { type: 'resume' }
   | { type: 'pause' }
   | { type: 'toggle' }
   | { type: 'stop' }
@@ -147,6 +148,7 @@ export function parseLocalMusicCommand(value: unknown): LocalMusicCommand | null
   const record = value as Record<string, unknown>
   switch (record.type) {
     case 'play':
+    case 'resume':
     case 'pause':
     case 'toggle':
     case 'stop':

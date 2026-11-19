@@ -17,6 +17,13 @@ import {
   type LocalMusicSense,
 } from './localMusic'
 import { loadMusicLibrary } from './musicLibrary'
+import {
+  MUSIC_VOICE_EVENT,
+  musicTrackDisplayName,
+  parseMusicVoiceRequest,
+  planMusicVoiceCommand,
+  type MusicVoiceRequest,
+} from './musicVoice'
 
 export interface LocalMusicControls {
   sense: LocalMusicSense
@@ -43,6 +50,8 @@ export function useLocalMusic(options: {
     if (!options.enabled || !inTauri()) return
     let alive = true
     let stopCommands: (() => void) | undefined
+    let stopVoice: (() => void) | undefined
+    let latestVoiceRequest = 0
 
     const engine = new LocalMusicPlayer({
       readTrackAudio: (id) =>
@@ -82,9 +91,50 @@ export function useLocalMusic(options: {
       })
       .catch(() => {})
 
+    const respondToMusicVoice = async (request: MusicVoiceRequest): Promise<void> => {
+      const library = await loadMusicLibrary().catch(() => null)
+      if (!alive || request.requestId !== latestVoiceRequest || !library) return
+      const snapshot = engine.snapshot()
+      const plan = planMusicVoiceCommand(request.intent, {
+        status: snapshot.status,
+        mode: snapshot.mode,
+        currentId: snapshot.currentId,
+        tracks: library.tracks.map((track) => ({
+          id: track.id,
+          name: musicTrackDisplayName(track),
+          available: track.available,
+        })),
+      })
+      if (!plan) return
+      if (plan.command) {
+        const status = await engine.execute(plan.command)
+        if (!alive || request.requestId !== latestVoiceRequest) return
+        if (status === 'error') return
+      }
+      if (!plan.line) return
+      await invoke('qiling_music_voice_result', {
+        requestId: request.requestId,
+        line: plan.line,
+      }).catch(() => {})
+    }
+
+    void listen<unknown>(MUSIC_VOICE_EVENT, ({ payload }) => {
+      if (!alive) return
+      const request = parseMusicVoiceRequest(payload)
+      if (!request || request.requestId <= latestVoiceRequest) return
+      latestVoiceRequest = request.requestId
+      void respondToMusicVoice(request)
+    })
+      .then((stop) => {
+        if (alive) stopVoice = stop
+        else stop()
+      })
+      .catch(() => {})
+
     return () => {
       alive = false
       stopCommands?.()
+      stopVoice?.()
       engine.dispose()
       if (engineRef.current === engine) engineRef.current = null
       activeRef.current = false

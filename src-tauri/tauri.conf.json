@@ -54,7 +54,8 @@
     "resources": {
       "../assets/qiling/voice-prompt-girl-child.wav": "qiling/voice-prompt-girl-child.wav",
       "../assets/qiling/voice-prompt-girl-child.txt": "qiling/voice-prompt-girl-child.txt",
-      "../scripts/voice_assistant.py": "qiling/voice_assistant.py"
+      "../scripts/voice_assistant.py": "qiling/voice_assistant.py",
+      "../scripts/music_voice_commands.json": "qiling/music_voice_commands.json"
     },
     "windows": {
       "wix": {

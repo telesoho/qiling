@@ -61,6 +61,7 @@ commands.allow = [
   "qiling_voice_assistant_spoken",
   "qiling_voice_assistant_stop",
   "qiling_voice_assistant_respond",
+  "qiling_music_voice_result",
   "spirit_start_pairing",
   "spirit_pending_pairings",
   "spirit_approve_pairing",

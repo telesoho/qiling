@@ -213,6 +213,7 @@ describe('本地音乐播放器：自然播完与手动停止', () => {
 
     expect(loadPlayerState().currentId).toBeNull()
     expect(loadPlayerState().mode).toBe('sequential')
+    expect(player.snapshot().currentId).toBeNull()
     expect(lastStateOf(emitted)?.trackId).toBeNull()
 
     const nextPlayer = createPlayer(emitted)
@@ -279,6 +280,42 @@ describe('本地音乐播放器：自然播完与手动停止', () => {
 
     expect(loadPlayerState().currentId).toBe('track-2')
     expect(lastStateOf(emitted)?.trackId).toBe('track-2')
+  })
+
+  it('重启后在空闲快照里仍记得上次手动停止的曲目', () => {
+    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8, mode: 'sequential' })
+    const player = createPlayer([])
+
+    expect(player.snapshot()).toEqual({
+      status: 'idle',
+      currentId: 'track-2',
+      mode: 'sequential',
+    })
+  })
+
+  it('暂停后执行续播会从原进度继续同一首，而不是重新加载', async () => {
+    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8, mode: 'sequential' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'play' })
+    await waitForPlaying(emitted, 'track-2')
+    const audio = FakeAudio.last
+    if (!audio) throw new Error('audio element missing')
+    audio.currentTime = 42
+
+    player.handleCommand({ type: 'pause' })
+    await vi.waitFor(() => {
+      expect(lastStateOf(emitted)?.status).toBe('paused')
+    })
+    const loads = loadingCount(emitted)
+
+    const status = await player.execute({ type: 'resume' })
+
+    expect(status).toBe('playing')
+    expect(lastStateOf(emitted)?.trackId).toBe('track-2')
+    expect(lastStateOf(emitted)?.positionSec).toBeGreaterThan(0)
+    expect(loadingCount(emitted)).toBe(loads)
   })
 
   it('重启后按持久化的模式初始化', () => {
