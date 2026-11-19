@@ -66,6 +66,7 @@ const EMPTY_LIBRARY_LINE = '曲库是空的，先在曲库窗口添加音乐'
 const ALREADY_PLAYING_LINE = '已经在播放了'
 const NO_SESSION_LINE = '还没在播放，先让我放首歌吧'
 const LAST_TRACK_LINE = '已经是最后一首了'
+const STOPPED_LINE = '已停止'
 
 /** 曲目显示名：优先曲目名，缺省时用文件名（去掉路径、查询串与 hash）。 */
 export function musicTrackDisplayName(track: Pick<MusicTrackView, 'name' | 'location'>): string {
@@ -126,6 +127,14 @@ export function planMusicVoiceCommand(
     const target = current ? snapshot.tracks[targetIndex] : first
     if (!target) return null
     return { command: { type: 'playTrack', id: target.id }, line: `换到${quoted(target)}` }
+  }
+
+  if (intent === 'stop') {
+    // 播放中或暂停中都能停；停止会保留当前曲目，下次播放从这首开头开始。
+    if (snapshot.status !== 'playing' && snapshot.status !== 'paused') {
+      return { command: null, line: NO_SESSION_LINE }
+    }
+    return { command: { type: 'stop' }, line: STOPPED_LINE }
   }
 
   if (intent !== 'play') return null

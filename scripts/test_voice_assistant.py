@@ -910,22 +910,36 @@ class VoiceFlowTests(unittest.TestCase):
         ]:
             self.assertEqual(music_voice_intent(phrase), "next", phrase)
         for phrase in [
+            "停止播放",
+            "停止音乐",
+            "停止播放音乐",
+            "关掉音乐",
+            "别放了",
+            "请帮我停止播放",
+            "停止播放吧",
+            "嗯，停止播放。",
+        ]:
+            self.assertEqual(music_voice_intent(phrase), "stop", phrase)
+        for phrase in [
             "不要播放音乐",
             "别播放音乐",
             "不用播放音乐",
             "不要换一首",
+            "不要停止播放",
+            "别停止播放",
+            "停止",
             "今天天气怎么样",
         ]:
             self.assertIsNone(music_voice_intent(phrase), phrase)
 
     def test_a_short_music_command_takes_the_floor_while_the_pet_speaks(self):
-        for phrase in ("放音乐", "下一首"):
+        for phrase in ("放音乐", "下一首", "停止播放", "别放了"):
             with self.subTest(phrase=phrase):
                 flow, asr, events = self._speaking_flow()
 
-                # Three characters would normally be swallowed by the
-                # four-character barge-in gate; the music table must take the
-                # floor instead.
+                # Short commands, and commands containing interrupt words,
+                # would normally be swallowed by the barge-in gate; the music
+                # table must take the floor instead.
                 flow._finish_barge(phrase, 2.5)
 
                 self.assertEqual(

@@ -138,8 +138,36 @@ describe('planMusicVoiceCommand', () => {
     ).toEqual({ command: { type: 'play' }, line: '好，播放《七里香》' })
   })
 
+  it('stops playback while playing or paused and keeps the session track', () => {
+    for (const status of ['playing', 'paused'] as const) {
+      expect(
+        planMusicVoiceCommand('stop', snapshot({ status, currentId: 'track-a' })),
+      ).toEqual({ command: { type: 'stop' }, line: '已停止' })
+    }
+  })
+
+  it('refuses to stop without a playback session', () => {
+    for (const status of ['idle', 'error'] as const) {
+      expect(
+        planMusicVoiceCommand('stop', snapshot({ status, currentId: 'track-a' })),
+      ).toEqual({ command: null, line: '还没在播放，先让我放首歌吧' })
+    }
+  })
+
+  it('reports an empty library instead of stopping', () => {
+    expect(
+      planMusicVoiceCommand('stop', snapshot({ status: 'playing', tracks: [] })),
+    ).toEqual({ command: null, line: '曲库是空的，先在曲库窗口添加音乐' })
+  })
+
+  it('ignores stop while loading', () => {
+    expect(planMusicVoiceCommand('stop', snapshot({ status: 'loading' }))).toBeNull()
+  })
+
   it('does not handle intents that are not implemented yet', () => {
-    expect(planMusicVoiceCommand('stop', snapshot({ currentId: 'track-a' }))).toBeNull()
+    expect(
+      planMusicVoiceCommand('repeat-one', snapshot({ currentId: 'track-a' })),
+    ).toBeNull()
   })
 
   it('advances to the next track in sequential mode', () => {

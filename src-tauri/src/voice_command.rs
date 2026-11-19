@@ -58,6 +58,7 @@ pub enum UnsupportedCommand {
 pub enum MusicIntent {
     Play,
     Next,
+    Stop,
 }
 
 impl MusicIntent {
@@ -65,6 +66,7 @@ impl MusicIntent {
         match self {
             Self::Play => "play",
             Self::Next => "next",
+            Self::Stop => "stop",
         }
     }
 
@@ -72,6 +74,7 @@ impl MusicIntent {
         match value {
             "play" => Some(Self::Play),
             "next" => Some(Self::Next),
+            "stop" => Some(Self::Stop),
             _ => None,
         }
     }
@@ -767,6 +770,28 @@ mod tests {
     }
 
     #[test]
+    fn matches_builtin_stop_music_commands_and_their_aliases() {
+        for phrase in [
+            "停止播放",
+            "停止音乐",
+            "停止播放音乐",
+            "关掉音乐",
+            "别放了",
+            "请帮我停止播放",
+            "停止播放吧",
+            "嗯，停止播放。",
+        ] {
+            assert_eq!(
+                match_transcript(&[], phrase),
+                VoiceOutcome::Music(MusicIntent::Stop),
+                "{phrase}"
+            );
+        }
+        // 单独的“停止”只打断说话，不属于音乐口令。
+        assert_eq!(match_music_intent("停止"), None);
+    }
+
+    #[test]
     fn negated_music_commands_stay_conversation() {
         for phrase in [
             "不要播放音乐",
@@ -775,6 +800,8 @@ mod tests {
             "不想播放音乐",
             "不要换一首",
             "别切歌",
+            "不要停止播放",
+            "别停止播放",
         ] {
             assert_eq!(
                 match_transcript(&[demo(true)], phrase),
@@ -801,6 +828,7 @@ mod tests {
         );
         assert_eq!(match_music_intent("放首歌"), Some(MusicIntent::Play));
         assert_eq!(match_music_intent("下一首"), Some(MusicIntent::Next));
+        assert_eq!(match_music_intent("停止音乐"), Some(MusicIntent::Stop));
     }
 
     #[test]
