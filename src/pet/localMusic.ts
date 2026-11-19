@@ -39,6 +39,28 @@ export function playbackModeLabel(mode: PlaybackMode): string {
   }
 }
 
+/**
+ * 按播放模式推进到目标曲目下标。
+ *
+ * - 没有当前曲目（或当前曲目已不在曲库）时从第一首开始；
+ * - 上一首在第一首时保持第一首，不按模式回绕；
+ * - 顺序播放最后一首没有下一首（返回 null），循环模式回绕到第一首。
+ *
+ * 播放器与语音口令共用这一套推进规则，避免两边对“下一首”的理解漂移。
+ */
+export function nextTrackIndex(
+  mode: PlaybackMode,
+  index: number,
+  count: number,
+  direction: 1 | -1,
+): number | null {
+  if (count <= 0) return null
+  if (index < 0 || index >= count) return 0
+  if (direction < 0) return Math.max(0, index - 1)
+  if (index + 1 < count) return index + 1
+  return mode === 'sequential' ? null : 0
+}
+
 export interface LocalMusicState {
   status: LocalMusicStatus
   trackId: string | null

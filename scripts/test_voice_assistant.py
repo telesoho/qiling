@@ -898,28 +898,48 @@ class VoiceFlowTests(unittest.TestCase):
         ]:
             self.assertEqual(music_voice_intent(phrase), "play", phrase)
         for phrase in [
+            "换一首",
+            "换首歌",
+            "下一首",
+            "下一曲",
+            "切歌",
+            "换下一首",
+            "请帮我换一首",
+            "换一首吧",
+            "嗯，换一首。",
+        ]:
+            self.assertEqual(music_voice_intent(phrase), "next", phrase)
+        for phrase in [
             "不要播放音乐",
             "别播放音乐",
             "不用播放音乐",
+            "不要换一首",
             "今天天气怎么样",
         ]:
             self.assertIsNone(music_voice_intent(phrase), phrase)
 
     def test_a_short_music_command_takes_the_floor_while_the_pet_speaks(self):
-        flow, asr, events = self._speaking_flow()
+        for phrase in ("放音乐", "下一首"):
+            with self.subTest(phrase=phrase):
+                flow, asr, events = self._speaking_flow()
 
-        # Three characters would normally be swallowed by the four-character
-        # barge-in gate; the music table must take the floor instead.
-        flow._finish_barge("放音乐", 2.5)
+                # Three characters would normally be swallowed by the
+                # four-character barge-in gate; the music table must take the
+                # floor instead.
+                flow._finish_barge(phrase, 2.5)
 
-        self.assertEqual(
-            [event for event in events if event["type"] == "stop_playback"],
-            [{"type": "stop_playback"}],
-        )
-        barge = [event for event in events if event.get("barge_in")]
-        self.assertEqual(len(barge), 1)
-        self.assertEqual(barge[0]["text"], "放音乐")
-        self.assertEqual(flow.state, "responding")
+                self.assertEqual(
+                    [
+                        event
+                        for event in events
+                        if event["type"] == "stop_playback"
+                    ],
+                    [{"type": "stop_playback"}],
+                )
+                barge = [event for event in events if event.get("barge_in")]
+                self.assertEqual(len(barge), 1)
+                self.assertEqual(barge[0]["text"], phrase)
+                self.assertEqual(flow.state, "responding")
 
     def test_negated_music_speech_stays_ordinary_barge_in(self):
         flow, asr, events = self._speaking_flow()

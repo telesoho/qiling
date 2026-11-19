@@ -5,7 +5,12 @@
  * 「播放器命令 + 台词」。真正的播放、模式和状态都由 LocalMusicPlayer 负责，
  * 所以门控与台词可以脱离音频在单测里验证。
  */
-import type { LocalMusicCommand, LocalMusicStatus, PlaybackMode } from './localMusic'
+import {
+  nextTrackIndex,
+  type LocalMusicCommand,
+  type LocalMusicStatus,
+  type PlaybackMode,
+} from './localMusic'
 import type { MusicTrackView } from './musicLibrary'
 
 export const MUSIC_VOICE_EVENT = 'qiling-music-voice'
@@ -59,6 +64,8 @@ export interface MusicVoicePlan {
 
 const EMPTY_LIBRARY_LINE = '曲库是空的，先在曲库窗口添加音乐'
 const ALREADY_PLAYING_LINE = '已经在播放了'
+const NO_SESSION_LINE = '还没在播放，先让我放首歌吧'
+const LAST_TRACK_LINE = '已经是最后一首了'
 
 /** 曲目显示名：优先曲目名，缺省时用文件名（去掉路径、查询串与 hash）。 */
 export function musicTrackDisplayName(track: Pick<MusicTrackView, 'name' | 'location'>): string {
@@ -95,13 +102,33 @@ export function planMusicVoiceCommand(
     return { command: null, line: EMPTY_LIBRARY_LINE }
   }
   if (snapshot.status === 'loading') return null
-  if (intent !== 'play') return null
 
   const current = snapshot.currentId
     ? (snapshot.tracks.find(
         (track) => track.id === snapshot.currentId && track.available,
       ) ?? null)
     : null
+
+  if (intent === 'next') {
+    // 播放会话是“换一首”的前提；error 与 idle 一样没有可推进的会话。
+    if (snapshot.status !== 'playing' && snapshot.status !== 'paused') {
+      return { command: null, line: NO_SESSION_LINE }
+    }
+    const index = current
+      ? snapshot.tracks.findIndex((track) => track.id === current.id)
+      : -1
+    const targetIndex = nextTrackIndex(snapshot.mode, index, snapshot.tracks.length, 1)
+    if (targetIndex === null) {
+      // 顺序播放最后一首：不停止、不切歌，播放会话保持。
+      return { command: null, line: LAST_TRACK_LINE }
+    }
+    // 当前曲目不可用或不在曲库时从第一首可用曲目开始，而不是指向缺失文件。
+    const target = current ? snapshot.tracks[targetIndex] : first
+    if (!target) return null
+    return { command: { type: 'playTrack', id: target.id }, line: `换到${quoted(target)}` }
+  }
+
+  if (intent !== 'play') return null
 
   if (snapshot.status === 'playing') {
     return { command: null, line: ALREADY_PLAYING_LINE }

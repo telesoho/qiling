@@ -8,6 +8,7 @@ import {
   formatClock,
   loadPlayerState,
   nextPlaybackMode,
+  nextTrackIndex,
   parseLocalMusicCommand,
   parseLocalMusicState,
   parsePlaybackMode,
@@ -146,6 +147,17 @@ describe('曲库播放契约', () => {
     expect(playbackModeLabel('sequential')).toBe('顺序播放')
     expect(playbackModeLabel('repeat-one')).toBe('单曲循环')
     expect(playbackModeLabel('repeat-all')).toBe('列表循环')
+  })
+
+  it('按播放模式推进曲目下标', () => {
+    expect(nextTrackIndex('sequential', -1, 3, 1)).toBe(0)
+    expect(nextTrackIndex('sequential', 0, 3, 1)).toBe(1)
+    expect(nextTrackIndex('sequential', 2, 3, 1)).toBeNull()
+    expect(nextTrackIndex('repeat-one', 2, 3, 1)).toBe(0)
+    expect(nextTrackIndex('repeat-all', 2, 3, 1)).toBe(0)
+    expect(nextTrackIndex('sequential', 0, 3, -1)).toBe(0)
+    expect(nextTrackIndex('sequential', 2, 3, -1)).toBe(1)
+    expect(nextTrackIndex('sequential', 1, 0, 1)).toBeNull()
   })
 
   it('非法模式输入回落到顺序播放', () => {

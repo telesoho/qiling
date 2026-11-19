@@ -24,6 +24,7 @@ import {
   DEFAULT_MUSIC_VOLUME,
   loadPlayerState,
   MUSIC_PROGRESS_EVENT,
+  nextTrackIndex,
   MUSIC_STATE_EVENT,
   savePlayerState,
   type LocalMusicCommand,
@@ -273,35 +274,26 @@ export class LocalMusicPlayer {
       return
     }
     const index = library.tracks.findIndex((item) => item.id === this.current?.id)
-    const base = index < 0 ? -1 : index
-    const last = library.tracks.length - 1
-    let target: number
-    if (direction < 0) {
-      target = base - 1 < 0 ? 0 : base - 1
-    } else if (natural) {
-      if (this.mode === 'repeat-one') {
-        target = index < 0 ? 0 : index
-      } else if (this.mode === 'repeat-all') {
-        target = base + 1 > last ? 0 : base + 1
-      } else if (base + 1 > last) {
-        this.current = null
-        savePlayerState({
-          version: 1,
-          currentId: null,
-          volume: this.volume,
-          mode: this.mode,
-        })
-        this.stop()
-        return
-      } else {
-        target = base + 1
-      }
-    } else if (base + 1 > last) {
-      // 顺序播放最后一首：保持当前曲目与播放/暂停状态，手动下一首不停止。
-      if (this.mode === 'sequential') return
-      target = 0
+    let target: number | null
+    if (natural && this.mode === 'repeat-one') {
+      // 单曲循环的自然播完重播当前曲，不是“推进到下一首”。
+      target = index < 0 ? 0 : index
     } else {
-      target = base + 1
+      target = nextTrackIndex(this.mode, index, library.tracks.length, direction)
+    }
+    if (target === null) {
+      // 顺序播放最后一首：手动下一首保持当前曲目与播放/暂停状态；
+      // 自然播完才清空当前曲目并停止，下一次播放从第一首开始。
+      if (!natural) return
+      this.current = null
+      savePlayerState({
+        version: 1,
+        currentId: null,
+        volume: this.volume,
+        mode: this.mode,
+      })
+      this.stop()
+      return
     }
     try {
       await this.loadTrack(library.tracks[target], 0)

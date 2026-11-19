@@ -245,6 +245,9 @@ class TauriCommandContractTests(unittest.TestCase):
         play = next(item for item in table["intents"] if item["id"] == "play")
         self.assertEqual(play["canonical"], "播放音乐")
         self.assertIn("放音乐", play["aliases"])
+        forward = next(item for item in table["intents"] if item["id"] == "next")
+        self.assertEqual(forward["canonical"], "换一首")
+        self.assertIn("下一首", forward["aliases"])
         # 编译期嵌入与运行期读取必须指向同一份文件，否则两侧口令会漂移。
         self.assertIn(
             'include_str!("../../scripts/music_voice_commands.json")', rust

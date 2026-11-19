@@ -57,18 +57,21 @@ pub enum UnsupportedCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MusicIntent {
     Play,
+    Next,
 }
 
 impl MusicIntent {
     pub fn id(self) -> &'static str {
         match self {
             Self::Play => "play",
+            Self::Next => "next",
         }
     }
 
     fn from_id(value: &str) -> Option<Self> {
         match value {
             "play" => Some(Self::Play),
+            "next" => Some(Self::Next),
             _ => None,
         }
     }
@@ -743,9 +746,36 @@ mod tests {
     }
 
     #[test]
+    fn matches_builtin_next_music_commands_and_their_aliases() {
+        for phrase in [
+            "换一首",
+            "换首歌",
+            "下一首",
+            "下一曲",
+            "切歌",
+            "换下一首",
+            "请帮我换一首",
+            "换一首吧",
+            "嗯，换一首。",
+        ] {
+            assert_eq!(
+                match_transcript(&[], phrase),
+                VoiceOutcome::Music(MusicIntent::Next),
+                "{phrase}"
+            );
+        }
+    }
+
+    #[test]
     fn negated_music_commands_stay_conversation() {
-        for phrase in ["不要播放音乐", "别播放音乐", "不用播放音乐", "不想播放音乐"]
-        {
+        for phrase in [
+            "不要播放音乐",
+            "别播放音乐",
+            "不用播放音乐",
+            "不想播放音乐",
+            "不要换一首",
+            "别切歌",
+        ] {
             assert_eq!(
                 match_transcript(&[demo(true)], phrase),
                 VoiceOutcome::Conversation,
@@ -764,11 +794,13 @@ mod tests {
             true,
         );
         assert!(is_reserved_example("播放音乐"));
+        assert!(is_reserved_example("换一首"));
         assert_eq!(
             match_transcript(&[client], "播放音乐"),
             VoiceOutcome::Music(MusicIntent::Play)
         );
         assert_eq!(match_music_intent("放首歌"), Some(MusicIntent::Play));
+        assert_eq!(match_music_intent("下一首"), Some(MusicIntent::Next));
     }
 
     #[test]
