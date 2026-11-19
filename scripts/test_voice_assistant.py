@@ -957,7 +957,15 @@ class VoiceFlowTests(unittest.TestCase):
             self.assertIsNone(music_voice_intent(phrase), phrase)
 
     def test_a_short_music_command_takes_the_floor_while_the_pet_speaks(self):
-        for phrase in ("放音乐", "下一首", "停止播放", "别放了", "单曲循环", "列表循环"):
+        for phrase in (
+            "放音乐",
+            "下一首",
+            "停止播放",
+            "别放了",
+            "播放音乐",
+            "单曲循环",
+            "列表循环",
+        ):
             with self.subTest(phrase=phrase):
                 flow, asr, events = self._speaking_flow()
 
@@ -978,6 +986,36 @@ class VoiceFlowTests(unittest.TestCase):
                 self.assertEqual(len(barge), 1)
                 self.assertEqual(barge[0]["text"], phrase)
                 self.assertEqual(flow.state, "responding")
+
+    def test_music_commands_take_the_floor_over_an_echo_unreliable_line(self):
+        # 代码味台词会让识别器把自己的声音听成人声；音乐口令仍须穿透。
+        flow, asr, events = self._speaking_flow(
+            line="useState 是 React 的 Hook，setCount 每次返回新的函数。"
+        )
+
+        flow._finish_barge("下一首", 2.5)
+
+        self.assertEqual(
+            [event for event in events if event["type"] == "stop_playback"],
+            [{"type": "stop_playback"}],
+        )
+        barge = [event for event in events if event.get("barge_in")]
+        self.assertEqual(len(barge), 1)
+        self.assertEqual(barge[0]["text"], "下一首")
+        self.assertEqual(flow.state, "responding")
+
+    def test_the_bare_stop_word_only_stops_the_voice(self):
+        flow, asr, events = self._speaking_flow()
+
+        flow._finish_barge("停止", 2.5)
+
+        # 单独“停止”是打断词，不是音乐口令：只停说话，不产生转写。
+        self.assertEqual(
+            [event for event in events if event["type"] == "stop_playback"],
+            [{"type": "stop_playback"}],
+        )
+        self.assertEqual([event for event in events if event.get("barge_in")], [])
+        self.assertEqual(flow.state, "settle")
 
     def test_negated_music_speech_stays_ordinary_barge_in(self):
         flow, asr, events = self._speaking_flow()
