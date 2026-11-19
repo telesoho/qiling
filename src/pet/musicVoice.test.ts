@@ -164,10 +164,55 @@ describe('planMusicVoiceCommand', () => {
     expect(planMusicVoiceCommand('stop', snapshot({ status: 'loading' }))).toBeNull()
   })
 
-  it('does not handle intents that are not implemented yet', () => {
+  it('switches to repeat-one from another mode without touching playback', () => {
     expect(
-      planMusicVoiceCommand('repeat-one', snapshot({ currentId: 'track-a' })),
-    ).toBeNull()
+      planMusicVoiceCommand(
+        'repeat-one',
+        snapshot({ status: 'playing', mode: 'sequential', currentId: 'track-a' }),
+      ),
+    ).toEqual({ command: { type: 'setMode', mode: 'repeat-one' }, line: '单曲循环' })
+  })
+
+  it('switches to repeat-all while paused and keeps the pause', () => {
+    expect(
+      planMusicVoiceCommand(
+        'repeat-all',
+        snapshot({ status: 'paused', mode: 'repeat-one', currentId: 'track-a' }),
+      ),
+    ).toEqual({ command: { type: 'setMode', mode: 'repeat-all' }, line: '列表循环' })
+  })
+
+  it('reports an already active repeat mode without switching again', () => {
+    for (const [intent, mode, line] of [
+      ['repeat-one', 'repeat-one', '已经是单曲循环了'],
+      ['repeat-all', 'repeat-all', '已经是列表循环了'],
+    ] as const) {
+      expect(
+        planMusicVoiceCommand(intent, snapshot({ status: 'playing', mode, currentId: 'track-a' })),
+      ).toEqual({ command: null, line })
+    }
+  })
+
+  it('refuses to change the repeat mode without a playback session', () => {
+    for (const status of ['idle', 'error'] as const) {
+      for (const intent of ['repeat-one', 'repeat-all'] as const) {
+        expect(
+          planMusicVoiceCommand(intent, snapshot({ status, mode: 'sequential', currentId: 'track-a' })),
+        ).toEqual({ command: null, line: '还没在播放，先让我放首歌吧' })
+      }
+    }
+  })
+
+  it('reports an empty library instead of changing the repeat mode', () => {
+    expect(
+      planMusicVoiceCommand('repeat-one', snapshot({ status: 'playing', tracks: [] })),
+    ).toEqual({ command: null, line: '曲库是空的，先在曲库窗口添加音乐' })
+  })
+
+  it('ignores repeat mode commands while the player is loading', () => {
+    for (const intent of ['repeat-one', 'repeat-all'] as const) {
+      expect(planMusicVoiceCommand(intent, snapshot({ status: 'loading' }))).toBeNull()
+    }
   })
 
   it('advances to the next track in sequential mode', () => {

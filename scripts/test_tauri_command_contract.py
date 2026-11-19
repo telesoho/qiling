@@ -251,6 +251,19 @@ class TauriCommandContractTests(unittest.TestCase):
         stop = next(item for item in table["intents"] if item["id"] == "stop")
         self.assertEqual(stop["canonical"], "停止播放")
         self.assertIn("别放了", stop["aliases"])
+        repeat_one = next(
+            item for item in table["intents"] if item["id"] == "repeat-one"
+        )
+        self.assertEqual(repeat_one["canonical"], "单曲循环")
+        self.assertIn("单首循环", repeat_one["aliases"])
+        repeat_all = next(
+            item for item in table["intents"] if item["id"] == "repeat-all"
+        )
+        self.assertEqual(repeat_all["canonical"], "列表循环")
+        self.assertIn("所有歌循环", repeat_all["aliases"])
+        # Rust 的 id 映射必须覆盖表中每一个意图。
+        for entry in table["intents"]:
+            self.assertIn(f'"{entry["id"]}" => Some(Self::', rust, entry["id"])
         # 编译期嵌入与运行期读取必须指向同一份文件，否则两侧口令会漂移。
         self.assertIn(
             'include_str!("../../scripts/music_voice_commands.json")', rust

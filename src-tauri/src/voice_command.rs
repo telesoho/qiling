@@ -59,6 +59,8 @@ pub enum MusicIntent {
     Play,
     Next,
     Stop,
+    RepeatOne,
+    RepeatAll,
 }
 
 impl MusicIntent {
@@ -67,6 +69,8 @@ impl MusicIntent {
             Self::Play => "play",
             Self::Next => "next",
             Self::Stop => "stop",
+            Self::RepeatOne => "repeat-one",
+            Self::RepeatAll => "repeat-all",
         }
     }
 
@@ -75,6 +79,8 @@ impl MusicIntent {
             "play" => Some(Self::Play),
             "next" => Some(Self::Next),
             "stop" => Some(Self::Stop),
+            "repeat-one" => Some(Self::RepeatOne),
+            "repeat-all" => Some(Self::RepeatAll),
             _ => None,
         }
     }
@@ -792,6 +798,42 @@ mod tests {
     }
 
     #[test]
+    fn matches_builtin_repeat_music_commands_and_their_aliases() {
+        for phrase in [
+            "单曲循环",
+            "单首循环",
+            "单曲循环播放",
+            "循环播放这首",
+            "这首歌循环",
+            "请帮我单曲循环",
+            "单曲循环吧",
+            "嗯，单曲循环。",
+        ] {
+            assert_eq!(
+                match_transcript(&[], phrase),
+                VoiceOutcome::Music(MusicIntent::RepeatOne),
+                "{phrase}"
+            );
+        }
+        for phrase in [
+            "列表循环",
+            "列表循环播放",
+            "全部循环",
+            "循环播放列表",
+            "所有歌循环",
+            "请帮我列表循环",
+            "列表循环吧",
+            "嗯，列表循环。",
+        ] {
+            assert_eq!(
+                match_transcript(&[], phrase),
+                VoiceOutcome::Music(MusicIntent::RepeatAll),
+                "{phrase}"
+            );
+        }
+    }
+
+    #[test]
     fn negated_music_commands_stay_conversation() {
         for phrase in [
             "不要播放音乐",
@@ -802,6 +844,8 @@ mod tests {
             "别切歌",
             "不要停止播放",
             "别停止播放",
+            "不要单曲循环",
+            "别列表循环",
         ] {
             assert_eq!(
                 match_transcript(&[demo(true)], phrase),
@@ -822,6 +866,8 @@ mod tests {
         );
         assert!(is_reserved_example("播放音乐"));
         assert!(is_reserved_example("换一首"));
+        assert!(is_reserved_example("单曲循环"));
+        assert!(is_reserved_example("列表循环"));
         assert_eq!(
             match_transcript(&[client], "播放音乐"),
             VoiceOutcome::Music(MusicIntent::Play)

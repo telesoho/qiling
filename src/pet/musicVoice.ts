@@ -67,6 +67,10 @@ const ALREADY_PLAYING_LINE = '已经在播放了'
 const NO_SESSION_LINE = '还没在播放，先让我放首歌吧'
 const LAST_TRACK_LINE = '已经是最后一首了'
 const STOPPED_LINE = '已停止'
+const REPEAT_ONE_LINE = '单曲循环'
+const REPEAT_ALL_LINE = '列表循环'
+const ALREADY_REPEAT_ONE_LINE = '已经是单曲循环了'
+const ALREADY_REPEAT_ALL_LINE = '已经是列表循环了'
 
 /** 曲目显示名：优先曲目名，缺省时用文件名（去掉路径、查询串与 hash）。 */
 export function musicTrackDisplayName(track: Pick<MusicTrackView, 'name' | 'location'>): string {
@@ -135,6 +139,19 @@ export function planMusicVoiceCommand(
       return { command: null, line: NO_SESSION_LINE }
     }
     return { command: { type: 'stop' }, line: STOPPED_LINE }
+  }
+
+  if (intent === 'repeat-one' || intent === 'repeat-all') {
+    // 与曲库窗口的模式按钮共用同一份状态；切换模式不改变播放/暂停，也不重播。
+    if (snapshot.status !== 'playing' && snapshot.status !== 'paused') {
+      return { command: null, line: NO_SESSION_LINE }
+    }
+    const label = intent === 'repeat-one' ? REPEAT_ONE_LINE : REPEAT_ALL_LINE
+    if (snapshot.mode === intent) {
+      const line = intent === 'repeat-one' ? ALREADY_REPEAT_ONE_LINE : ALREADY_REPEAT_ALL_LINE
+      return { command: null, line }
+    }
+    return { command: { type: 'setMode', mode: intent }, line: label }
   }
 
   if (intent !== 'play') return null

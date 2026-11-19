@@ -921,19 +921,43 @@ class VoiceFlowTests(unittest.TestCase):
         ]:
             self.assertEqual(music_voice_intent(phrase), "stop", phrase)
         for phrase in [
+            "单曲循环",
+            "单首循环",
+            "单曲循环播放",
+            "循环播放这首",
+            "这首歌循环",
+            "请帮我单曲循环",
+            "单曲循环吧",
+            "嗯，单曲循环。",
+        ]:
+            self.assertEqual(music_voice_intent(phrase), "repeat-one", phrase)
+        for phrase in [
+            "列表循环",
+            "列表循环播放",
+            "全部循环",
+            "循环播放列表",
+            "所有歌循环",
+            "请帮我列表循环",
+            "列表循环吧",
+            "嗯，列表循环。",
+        ]:
+            self.assertEqual(music_voice_intent(phrase), "repeat-all", phrase)
+        for phrase in [
             "不要播放音乐",
             "别播放音乐",
             "不用播放音乐",
             "不要换一首",
             "不要停止播放",
             "别停止播放",
+            "不要单曲循环",
+            "别列表循环",
             "停止",
             "今天天气怎么样",
         ]:
             self.assertIsNone(music_voice_intent(phrase), phrase)
 
     def test_a_short_music_command_takes_the_floor_while_the_pet_speaks(self):
-        for phrase in ("放音乐", "下一首", "停止播放", "别放了"):
+        for phrase in ("放音乐", "下一首", "停止播放", "别放了", "单曲循环", "列表循环"):
             with self.subTest(phrase=phrase):
                 flow, asr, events = self._speaking_flow()
 
