@@ -207,7 +207,7 @@ export class LocalMusicPlayer {
     )
   }
 
-  private async skip(direction: 1 | -1): Promise<void> {
+  private async skip(direction: 1 | -1, natural = false): Promise<void> {
     const generation = ++this.generation
     try {
       const library = await this.deps.loadLibrary()
@@ -224,6 +224,10 @@ export class LocalMusicPlayer {
         return
       }
       if (next >= library.tracks.length) {
+        if (natural) {
+          this.current = null
+          savePlayerState({ version: 1, currentId: null, volume: this.volume })
+        }
         this.stop()
         return
       }
@@ -437,7 +441,7 @@ export class LocalMusicPlayer {
     if (this.disposed) return
     if (this.status !== 'playing') return
     if (this.mediaGeneration !== this.generation) return
-    void this.skip(1)
+    void this.skip(1, true)
   }
 
   private startTicker(): void {
