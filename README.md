@@ -140,6 +140,8 @@ python scripts/start_cosyvoice.py
 
 合成请求只带音色 ID，不重复上传参考音。
 
+服务启动并加载模型后，打开 `http://127.0.0.1:8765/demo` 可交互试听多角色、多方言对话。
+
 ### 语音 API
 
 | 方法 | 路径 | 用途 |
@@ -151,7 +153,10 @@ python scripts/start_cosyvoice.py
 | `PUT` | `/v1/voices/{voice_id}/prompt` | 替换参考音并重新注册 |
 | `DELETE` | `/v1/voices/{voice_id}` | 删除音色；内置音色会返回 `400 builtin_voice` |
 | `POST` | `/v1/voices/{voice_id}/default` | 设为默认音色 |
-| `POST` | `/v1/audio/speech` | 合成语音；新增可选 `voice`（或 `voice_id`），默认使用当前默认音色 |
+| `POST` | `/v1/audio/speech` | 合成语音；可选 `voice`（或 `voice_id`）、可选 `dialect`（方言 id），默认使用当前默认音色与普通话 |
+| `GET` | `/v1/dialects` | 列出内置方言与用户自定义方言 |
+| `POST` | `/v1/dialects` | 注册自定义方言，JSON：`name` + `instruct`，可选 `id` |
+| `DELETE` | `/v1/dialects/{dialect_id}` | 删除用户方言；内置方言返回 `400 builtin_dialect` |
 
 ```bash
 # 注册：3–10 秒单人干声；支持 wav/mp3/m4a；单次 1–30 秒，最大 10 MB
@@ -163,7 +168,15 @@ curl http://127.0.0.1:8765/v1/voices
 curl -H 'Content-Type: application/json' \
   -d '{"input":"红方略优。","voice":"pet-a","request_id":1,"stream":true}' \
   http://127.0.0.1:8765/v1/audio/speech
+
+curl http://127.0.0.1:8765/v1/dialects
+
+curl -H 'Content-Type: application/json' \
+  -d '{"input":"红方略优。","voice":"pet-a","dialect":"sichuan","request_id":2}' \
+  http://127.0.0.1:8765/v1/audio/speech
 ```
+
+方言不改音色预设：仍选 `voice`，另加 `dialect`（如 `sichuan`、`yue`）时走 CosyVoice 3 的 instruct 合成。用户自定义方言保存在 `%APPDATA%\com.qiling.pet\cosyvoice\dialects.json`；`instruct` 可写完整控制串，或简写「请用吴语表达。」。
 
 细节说明：
 
@@ -172,7 +185,8 @@ curl -H 'Content-Type: application/json' \
 - `mp3` / `m4a` 依赖 CosyVoice 环境中已有的 `soundfile` / `torchaudio` / `librosa`；如果缺少解码器，会提示改用 `wav`。
 - `voice_id` 只允许 `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`，用于避免路径穿越。
 - 找不到请求里的 `voice` 时返回 `404 voice_not_found`，不会静默回落默认音色。
-- 流式和整段响应都带 `X-Voice-Id`；即使走默认音色，也能确认实际使用了哪个音色。
+- 找不到 `dialect` 时返回 `404 dialect_not_found`，不会回落普通话。
+- 流式和整段响应都带 `X-Voice-Id`；使用方言时还带 `X-Dialect-Id`。
 - `GET /v1/health` 里的 `voice` 保留为默认音色，并新增 `defaultVoice` 和 `voiceCount`。Health 接口常用于轮询，因此不返回完整音色列表。
 - 合成、注册、删除共用一把推理锁。注册是同步的（提取嵌入需要几百毫秒到几秒），桌面宠物不需要额外任务队列。
 - 注册请求体上限约 10 MB；合成仍保持 16 KB 级别。
@@ -181,7 +195,7 @@ curl -H 'Content-Type: application/json' \
 
 宠物说话“卡壳”，大多数不是算力不够，而是首包等待过久，或一句话太长导致延迟变大。当前服务已默认做了这些优化，并在 stderr 中为每一句输出日志：
 
-`voice=… chars=… chunks=… first=…ms rtf=…`
+`voice=… dialect=… chars=… chunks=… first=…ms rtf=…`（无方言时不输出 `dialect=`）
 
 优化策略包括：
 

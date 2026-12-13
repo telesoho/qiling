@@ -68,6 +68,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, ConfigDict, Field
 
 import audio_io
+import dialects
 import voice_store
 from prompt_check import (
     ADULT_DEMO,
@@ -170,6 +171,7 @@ class ServicePaths:
         prompt_text_file: Path,
         device: str,
         voices: Path,
+        dialects_config: Path,
     ) -> None:
         self.repo = repo
         self.model = model
@@ -177,6 +179,7 @@ class ServicePaths:
         self.prompt_text_inline = prompt_text_inline
         self.prompt_text_file = prompt_text_file
         self.device = device
+        self.dialects_config = dialects_config
         self.voices = voices
 
 
@@ -203,7 +206,7 @@ class ErrorBody(BaseModel):
     error: str = Field(
         description=(
             "empty、too_long、cancelled、synthesize_failed、voice_not_found、"
-            "bad_audio、prompt_text_empty、voice_exists、builtin_voice 等。"
+            "bad_audio、prompt_text_empty、voice_exists、builtin_voice、dialect_not_found 等。"
         )
     )
 
@@ -236,6 +239,11 @@ class SpeechRequest(BaseModel):
         examples=["pet-a"],
     )
     voice_id: str | None = Field(default=None, description="voice 的别名。")
+    dialect: str | None = Field(
+        default=None,
+        description="方言 id；缺省为普通话 zero-shot。找不到时返回 404 dialect_not_found。",
+        examples=["sichuan"],
+    )
     request_id: int | str | None = Field(
         default=None,
         description="这一句的编号。取消时带同一个编号，或用 before 丢掉更早的编号。",
@@ -312,9 +320,41 @@ class DeleteOk(BaseModel):
     deleted: str = Field(description="被删除的音色 id。")
 
 
+class DialectView(BaseModel):
+    id: str = Field(description="方言 id，合成请求里的 dialect。", examples=["sichuan"])
+    name: str = Field(description="显示名。", examples=["四川话"])
+    builtin: bool = Field(description="是否 CosyVoice 3 内置方言，不可删除。")
+
+
+class DialectBody(BaseModel):
+    ok: bool = Field(description="操作成功。")
+    dialect: DialectView
+
+
+class DialectListBody(BaseModel):
+    ok: bool = Field(description="操作成功。")
+    dialects: list[DialectView] = Field(description="内置方言在前，其后是用户自定义。")
+
+
+class DialectCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str | None = Field(default=None, description="可选；缺省由服务端生成。")
+    name: str = Field(description="显示名。", examples=["吴语"])
+    instruct: str = Field(
+        description="控制句。可写完整 instruct，或简写如「请用吴语表达。」",
+        examples=["请用吴语表达。"],
+    )
+
+
+class DeleteDialectOk(BaseModel):
+    ok: bool = Field(description="已经删除。")
+    deleted: str = Field(description="被删除的方言 id。")
+
+
 GATE = EpochGate()
 MODEL = None
 VOICES: voice_store.VoiceStore | None = None
+DIALECTS: dialects.DialectStore | None = None
 SAMPLE_RATE = 24000
 DEVICE = "cpu"
 PRECISION = "fp32"
@@ -493,6 +533,7 @@ def resolve_paths(environ: Mapping[str, str], asset_wav: Path | None = None) -> 
         prompt_text_file=prompt_text_file,
         device=normalize_device(first_env(environ, "QILING_COSYVOICE_DEVICE", "SIJU_COSYVOICE_DEVICE") or None),
         voices=home / "voices",
+        dialects_config=home / dialects.DIALECTS_FILE,
     )
 
 
@@ -609,6 +650,43 @@ def remove_speaker(model, spk_id: str) -> None:
             return
 
 
+def spk2info_map(model) -> dict | None:
+    for owner in (getattr(model, "frontend", None), model):
+        info = getattr(owner, "spk2info", None)
+        if isinstance(info, dict):
+            return info
+    return None
+
+
+def clear_dialect_cache(model, voice_id: str) -> None:
+    info = spk2info_map(model)
+    if not info:
+        return
+    prefix = f"{voice_id}{dialects.CACHE_SEP}"
+    for key in list(info):
+        if key.startswith(prefix):
+            remove_speaker(model, key)
+
+
+def add_dialect_speaker(model, spk_id: str, instruct: str, prompt_wav: Path) -> bool:
+    try:
+        return model.add_zero_shot_spk(instruct, str(prompt_wav), spk_id) is True
+    except Exception as exc:
+        sys.stderr.write(f"qiling dialect register failed id={spk_id}: {exc}\n")
+        traceback.print_exc(file=sys.stderr)
+        return False
+
+
+def ensure_dialect_speaker(model, preset: voice_store.VoicePreset, dialect: dialects.Dialect) -> str | None:
+    cache = dialects.cache_id(preset.id, dialect.id)
+    info = spk2info_map(model)
+    if info is not None and cache in info:
+        return cache
+    if not add_dialect_speaker(model, cache, dialect.instruct, preset.prompt_wav):
+        return None
+    return cache
+
+
 def clean_prompt_text(raw: object) -> str:
     """The transcript the model hears, without the control prefix."""
     text = " ".join(str(raw or "").split())
@@ -649,6 +727,30 @@ def requested_voice(body: SpeechRequest) -> str:
 
 def resolve_voice(voice_id: str) -> voice_store.VoicePreset | None:
     return VOICES.get(voice_id) if VOICES is not None else None
+
+
+def resolve_dialect(dialect_id: str) -> dialects.Dialect | None:
+    return DIALECTS.get(dialect_id) if DIALECTS is not None else None
+
+
+def requested_dialect(body: SpeechRequest) -> str | None:
+    if body.dialect is None:
+        return None
+    value = str(body.dialect).strip()
+    return value or None
+
+
+def dialect_not_found(dialect_id: str) -> JSONResponse:
+    return voice_error("dialect_not_found", 404, dialect=dialect_id)
+
+
+def dialect_view(item: dialects.Dialect) -> DialectView:
+    return DialectView(**item.public())
+
+
+def list_dialects_payload() -> DialectListBody:
+    assert DIALECTS is not None
+    return DialectListBody(ok=True, dialects=[dialect_view(item) for item in DIALECTS.list()])
 
 
 class MultipartError(ValueError):
@@ -871,6 +973,8 @@ def replace_voice_prompt(
         finally:
             with contextlib.suppress(OSError):
                 temporary.unlink()
+        if MODEL is not None:
+            clear_dialect_cache(MODEL, voice_id)
     sys.stderr.write(f"qiling voice prompt replaced id={voice_id} seconds={clip.seconds:.2f}\n")
     return VoiceBody(
         ok=True,
@@ -979,22 +1083,14 @@ def fail_frame(reason: str) -> bytes:
     return b"\x02" + text.encode("ascii")
 
 
-def model_pcm_chunks(request_id: int | str, piece: str, spk_id: str = CHILD_SPK_ID):
-    """Yield s16le PCM for one short utterance as the model produces it."""
-    import torch
+def _yield_model_pcm(request_id: int | str, generator) -> Iterator[bytes]:
+    try:
+        import torch
 
-    generator = MODEL.inference_zero_shot(
-        piece,
-        "",
-        "",
-        zero_shot_spk_id=spk_id,
-        stream=True,
-        speed=1.0,
-    )
-    # This process only ever infers. Upstream decorates its own inference methods,
-    # but the glue around them (and the per-chunk copy to CPU) is not, so keep the
-    # whole chunk loop out of autograd bookkeeping.
-    with torch.inference_mode():
+        ctx: contextlib.AbstractContextManager[object] = torch.inference_mode()
+    except ImportError:
+        ctx = contextlib.nullcontext()
+    with ctx:
         for item in generator:
             if not GATE.allowed(request_id):
                 return
@@ -1004,6 +1100,52 @@ def model_pcm_chunks(request_id: int | str, piece: str, spk_id: str = CHILD_SPK_
             pcm = tensor_to_pcm(speech)
             if pcm:
                 yield pcm
+
+
+def model_pcm_chunks(
+    request_id: int | str,
+    piece: str,
+    preset: voice_store.VoicePreset,
+    dialect: dialects.Dialect | None = None,
+):
+    """Yield s16le PCM for one short utterance as the model produces it."""
+    if dialect is None:
+        generator = MODEL.inference_zero_shot(
+            piece,
+            "",
+            "",
+            zero_shot_spk_id=preset.spk_id,
+            stream=True,
+            speed=1.0,
+        )
+        yield from _yield_model_pcm(request_id, generator)
+        return
+
+    cache = ensure_dialect_speaker(MODEL, preset, dialect)
+    if cache is None:
+        raise RuntimeError("dialect_register_failed")
+
+    def instruct_stream(spk_id: str):
+        return MODEL.inference_instruct2(
+            piece,
+            dialect.instruct,
+            "",
+            zero_shot_spk_id=spk_id,
+            stream=True,
+            speed=1.0,
+        )
+
+    try:
+        yield from _yield_model_pcm(request_id, instruct_stream(cache))
+    except Exception as exc:
+        # Old CosyVoice checkouts shallow-copy spk2info then del speech tokens
+        # in place, which can break a second instruct call on the same cache id.
+        sys.stderr.write(f"qiling dialect infer retry id={cache}: {exc}\n")
+        remove_speaker(MODEL, cache)
+        cache = ensure_dialect_speaker(MODEL, preset, dialect)
+        if cache is None:
+            raise RuntimeError("dialect_register_failed") from exc
+        yield from _yield_model_pcm(request_id, instruct_stream(cache))
 
 
 def warmup(model, fp16: bool = False, spk_id: str = CHILD_SPK_ID) -> None:
@@ -1029,16 +1171,30 @@ def warmup(model, fp16: bool = False, spk_id: str = CHILD_SPK_ID) -> None:
     sys.stderr.write(f"qiling cosyvoice3 warmup {time.monotonic() - started:.2f}s\n")
 
 
-def log_utterance(chars: int, chunks: int, audio: float, wall: float, first: float, voice_id: str) -> None:
+def log_utterance(
+    chars: int,
+    chunks: int,
+    audio: float,
+    wall: float,
+    first: float,
+    voice_id: str,
+    dialect_id: str | None = None,
+) -> None:
     """One line per spoken sentence: first frame and RTF are what "卡壳" looks like."""
     rtf = wall / audio if audio > 0 else 0.0
+    dialect_bit = f" dialect={dialect_id}" if dialect_id else ""
     sys.stderr.write(
-        f"qiling cosyvoice3 voice={voice_id} chars={chars} chunks={chunks} audio={audio:.2f}s "
-        f"wall={wall:.2f}s first={first * 1000:.0f}ms rtf={rtf:.2f}\n"
+        f"qiling cosyvoice3 voice={voice_id}{dialect_bit} chars={chars} chunks={chunks} "
+        f"audio={audio:.2f}s wall={wall:.2f}s first={first * 1000:.0f}ms rtf={rtf:.2f}\n"
     )
 
 
-def synthesize(request_id: int | str, text: str, voice_id: str) -> tuple[int, bytes, str]:
+def synthesize(
+    request_id: int | str,
+    text: str,
+    voice_id: str,
+    dialect_id: str | None = None,
+) -> tuple[int, bytes, str]:
     line = " ".join(text.split())
     if not line:
         return 400, b'{"error":"empty"}', "application/json"
@@ -1047,10 +1203,15 @@ def synthesize(request_id: int | str, text: str, voice_id: str) -> tuple[int, by
     preset = resolve_voice(voice_id)
     if preset is None:
         return 404, b'{"error":"voice_not_found"}', "application/json"
+    dialect: dialects.Dialect | None = None
+    if dialect_id:
+        dialect = resolve_dialect(dialect_id)
+        if dialect is None:
+            return 404, b'{"error":"dialect_not_found"}', "application/json"
     with GATE.running(request_id) as live:
         if not live:
             return 409, b'{"error":"cancelled"}', "application/json"
-        if SYNTHESIZE is not None:
+        if SYNTHESIZE is not None and dialect is None:
             return SYNTHESIZE(line, voice_id)
         started = time.monotonic()
         first = 0.0
@@ -1063,22 +1224,31 @@ def synthesize(request_id: int | str, text: str, voice_id: str) -> tuple[int, by
             preset = resolve_voice(voice_id)
             if preset is None:
                 return 404, b'{"error":"voice_not_found"}', "application/json"
+            if dialect_id:
+                dialect = resolve_dialect(dialect_id)
+                if dialect is None:
+                    return 404, b'{"error":"dialect_not_found"}', "application/json"
             if not GATE.allowed(request_id):
                 return 409, b'{"error":"cancelled"}', "application/json"
-            for piece in split_utterances(line, UTTERANCE_CHARS):
-                if not GATE.allowed(request_id):
-                    break
-                for chunk in model_pcm_chunks(request_id, piece, preset.spk_id):
-                    if chunks == 0:
-                        first = time.monotonic() - started
-                    chunks += 1
-                    audio += len(chunk) / 2 / SAMPLE_RATE
-                    pcm.extend(chunk)
+            try:
+                for piece in split_utterances(line, UTTERANCE_CHARS):
+                    if not GATE.allowed(request_id):
+                        break
+                    for chunk in model_pcm_chunks(request_id, piece, preset, dialect):
+                        if chunks == 0:
+                            first = time.monotonic() - started
+                        chunks += 1
+                        audio += len(chunk) / 2 / SAMPLE_RATE
+                        pcm.extend(chunk)
+            except RuntimeError as exc:
+                if "dialect_register_failed" in str(exc):
+                    return 500, b'{"error":"synthesize_failed"}', "application/json"
+                raise
         if not GATE.allowed(request_id):
             return 409, b'{"error":"cancelled"}', "application/json"
         if not pcm:
             return 500, b'{"error":"empty_audio"}', "application/json"
-        log_utterance(len(line), chunks, audio, time.monotonic() - started, first, voice_id)
+        log_utterance(len(line), chunks, audio, time.monotonic() - started, first, voice_id, dialect_id)
         return 200, pcm_to_wav(bytes(pcm), SAMPLE_RATE), "audio/wav"
 
 
@@ -1150,17 +1320,28 @@ def refusal(text: str) -> JSONResponse | None:
     return None
 
 
-def iter_model_pcm(request_id: str, line: str, spk_id: str):
+def iter_model_pcm(
+    request_id: str,
+    line: str,
+    preset: voice_store.VoicePreset,
+    dialect: dialects.Dialect | None = None,
+):
     if STREAM_ITER is not None:
         yield from STREAM_ITER()
         return
     for piece in split_utterances(line, UTTERANCE_CHARS):
         if not GATE.allowed(request_id):
             return
-        yield from model_pcm_chunks(request_id, piece, spk_id)
+        yield from model_pcm_chunks(request_id, piece, preset, dialect)
 
 
-def stream_frames(request_id: str, line: str, voice_id: str):
+def stream_frames(
+    request_id: str,
+    line: str,
+    voice_id: str,
+    dialect_id: str | None = None,
+    dialect: dialects.Dialect | None = None,
+):
     """One HTTP chunk per frame. The lock covers the whole utterance."""
     with GATE.running(request_id) as live:
         if not live:
@@ -1181,23 +1362,32 @@ def stream_frames(request_id: str, line: str, voice_id: str):
                     # The voice was deleted between the header check and the lock.
                     yield fail_frame("failed")
                     return
-                for pcm in iter_model_pcm(request_id, line, preset.spk_id):
-                    if not GATE.allowed(request_id):
-                        yield fail_frame("cancelled")
+                if dialect_id:
+                    dialect = resolve_dialect(dialect_id)
+                    if dialect is None:
+                        yield fail_frame("failed")
                         return
-                    if chunks == 0:
-                        first = time.monotonic() - started
-                    chunks += 1
-                    audio += len(pcm) / 2 / SAMPLE_RATE
-                    emitted = True
-                    yield pcm_frame(pcm)
+                try:
+                    for pcm in iter_model_pcm(request_id, line, preset, dialect):
+                        if not GATE.allowed(request_id):
+                            yield fail_frame("cancelled")
+                            return
+                        if chunks == 0:
+                            first = time.monotonic() - started
+                        chunks += 1
+                        audio += len(pcm) / 2 / SAMPLE_RATE
+                        emitted = True
+                        yield pcm_frame(pcm)
+                except RuntimeError:
+                    yield fail_frame("failed")
+                    return
                 if not GATE.allowed(request_id):
                     yield fail_frame("cancelled")
                     return
             if not emitted:
                 yield fail_frame("failed")
                 return
-            log_utterance(len(line), chunks, audio, time.monotonic() - started, first, voice_id)
+            log_utterance(len(line), chunks, audio, time.monotonic() - started, first, voice_id, dialect_id)
             yield b"\x00"
         except Exception as exc:
             sys.stderr.write(f"synthesize failed: {exc}\n")
@@ -1205,23 +1395,31 @@ def stream_frames(request_id: str, line: str, voice_id: str):
             yield fail_frame("failed")
 
 
-def stream_speech(body: SpeechRequest, preset: voice_store.VoicePreset) -> Response:
+def stream_speech(
+    body: SpeechRequest,
+    preset: voice_store.VoicePreset,
+    dialect_id: str | None,
+    dialect: dialects.Dialect | None,
+) -> Response:
     request_id = request_id_of(body)
     line = spoken_line(body)
     refused = refusal(line)
     if refused is not None:
         return refused
+    headers = {
+        "X-Sample-Rate": str(SAMPLE_RATE),
+        "X-Voice-Id": preset.id,
+        "Transfer-Encoding": "chunked",
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+    }
+    if dialect_id:
+        headers["X-Dialect-Id"] = dialect_id
     return StreamingResponse(
-        stream_frames(request_id, " ".join(line.split()), preset.id),
+        stream_frames(request_id, " ".join(line.split()), preset.id, dialect_id, dialect),
         status_code=200,
         media_type="application/octet-stream",
-        headers={
-            "X-Sample-Rate": str(SAMPLE_RATE),
-            "X-Voice-Id": preset.id,
-            "Transfer-Encoding": "chunked",
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
+        headers=headers,
     )
 
 
@@ -1230,22 +1428,39 @@ def speech_result(body: SpeechRequest) -> Response:
     preset = resolve_voice(voice_id)
     if preset is None:
         return voice_not_found(voice_id)
+    dialect_id = requested_dialect(body)
+    dialect: dialects.Dialect | None = None
+    if dialect_id:
+        dialect = resolve_dialect(dialect_id)
+        if dialect is None:
+            return dialect_not_found(dialect_id)
     if body.stream:
-        return stream_speech(body, preset)
+        return stream_speech(body, preset, dialect_id, dialect)
     try:
-        status, payload, content_type = synthesize(request_id_of(body), spoken_line(body), voice_id)
+        status, payload, content_type = synthesize(
+            request_id_of(body), spoken_line(body), voice_id, dialect_id
+        )
     except Exception as exc:  # model errors stay on this machine
         sys.stderr.write(f"synthesize failed: {exc}\n")
         traceback.print_exc(file=sys.stderr)
         return JSONResponse({"error": "synthesize_failed"}, status_code=500)
     if status == 404:
+        try:
+            error = json.loads(payload).get("error")
+        except json.JSONDecodeError:
+            error = ""
+        if error == "dialect_not_found" and dialect_id:
+            return dialect_not_found(dialect_id)
         return voice_not_found(voice_id)
     if status != 200:
         return error_response(status, payload)
+    headers = {"X-Voice-Id": voice_id}
+    if dialect_id:
+        headers["X-Dialect-Id"] = dialect_id
     return Response(
         content=payload,
         media_type=content_type,
-        headers={"X-Voice-Id": voice_id},
+        headers=headers,
     )
 
 
@@ -1392,6 +1607,12 @@ def swagger_docs() -> HTMLResponse:
         return page
     html = html.replace(needle, _WAV_PLAYER + "\n" + needle + "\nresponseInterceptor: playWav,", 1)
     return HTMLResponse(html)
+
+
+@app.get("/demo", include_in_schema=False, response_class=HTMLResponse)
+def demo() -> HTMLResponse:
+    page = Path(__file__).with_name("demo.html").read_text(encoding="utf-8")
+    return HTMLResponse(page)
 
 
 def body_limit_for(method: str, path: str) -> int:
@@ -1583,6 +1804,7 @@ def delete_voice(voice_id: str) -> DeleteOk | JSONResponse:
             return voice_error("register_failed", 500, f"删除音色目录失败：{exc}")
         if MODEL is not None:
             remove_speaker(MODEL, preset.spk_id)
+            clear_dialect_cache(MODEL, voice_id)
     sys.stderr.write(f"qiling voice deleted id={voice_id} voices={VOICES.count()}\n")
     return DeleteOk(ok=True, deleted=voice_id)
 
@@ -1606,6 +1828,82 @@ def set_default_voice(voice_id: str) -> DefaultVoiceBody | JSONResponse:
         return voice_error("register_failed", 500, f"写入默认音色失败：{exc}")
     sys.stderr.write(f"qiling voice default id={voice_id} voices={VOICES.count()}\n")
     return DefaultVoiceBody(ok=True, defaultVoice=voice_id)
+
+
+@app.get(
+    "/v1/dialects",
+    response_model=DialectListBody,
+    summary="列出本地方言",
+)
+def list_dialects() -> DialectListBody | JSONResponse:
+    if DIALECTS is None:
+        return voice_error("model_not_loaded", 503, "模型还没加载。")
+    return list_dialects_payload()
+
+
+@app.post(
+    "/v1/dialects",
+    response_model=DialectBody,
+    summary="注册自定义方言",
+    responses={
+        400: {"model": ErrorBody, "description": "instruct 为空或 id 不合法。"},
+        409: {"model": ErrorBody, "description": "方言 id 已存在。"},
+    },
+)
+def create_dialect(body: DialectCreateRequest) -> DialectBody | JSONResponse:
+    if DIALECTS is None:
+        return voice_error("model_not_loaded", 503, "模型还没加载。")
+    dialect_id = str(body.id or "").strip()
+    if not dialect_id:
+        dialect_id = DIALECTS.new_id()
+    if body.id is not None and not voice_store.valid_voice_id(dialect_id):
+        return voice_error(
+            "bad_dialect_id",
+            400,
+            "id 只能用字母或数字开头，后面跟字母、数字、_ 或 -，最长 64。",
+        )
+    name = " ".join(body.name.split())
+    if not name or len(name) > voice_store.MAX_NAME:
+        return voice_error("bad_meta", 400, f"name 需要 1–{voice_store.MAX_NAME} 字。")
+    try:
+        dialect = DIALECTS.add(dialect_id=dialect_id, name=name, instruct_raw=body.instruct)
+    except dialects.DialectExists:
+        return voice_error("dialect_exists", 409, f"方言 {dialect_id} 已经存在。", dialect=dialect_id)
+    except ValueError as exc:
+        code = str(exc)
+        if code == "builtin_dialect":
+            return voice_error("builtin_dialect", 400, "不能覆盖内置方言 id。")
+        if code == "bad_dialect_id":
+            return voice_error("bad_dialect_id", 400, "方言 id 不合法。")
+        if code == "instruct_too_long":
+            return voice_error("instruct_too_long", 400, f"instruct 最多 {dialects.MAX_INSTRUCT_CHARS} 字。")
+        return voice_error("instruct_empty", 400, "instruct 不能为空。")
+    sys.stderr.write(f"qiling dialect registered id={dialect.id}\n")
+    return DialectBody(ok=True, dialect=dialect_view(dialect))
+
+
+@app.delete(
+    "/v1/dialects/{dialect_id}",
+    response_model=DeleteDialectOk,
+    summary="删除自定义方言",
+    responses={
+        400: {"model": ErrorBody, "description": "内置方言不能删除。"},
+        404: {"model": ErrorBody, "description": "方言不存在。"},
+    },
+)
+def delete_dialect(dialect_id: str) -> DeleteDialectOk | JSONResponse:
+    if DIALECTS is None:
+        return voice_error("model_not_loaded", 503, "模型还没加载。")
+    try:
+        DIALECTS.delete(dialect_id)
+    except ValueError as exc:
+        if str(exc) == "builtin_dialect":
+            return voice_error("builtin_dialect", 400, "内置方言不能删除。")
+        raise
+    except KeyError:
+        return dialect_not_found(dialect_id)
+    sys.stderr.write(f"qiling dialect deleted id={dialect_id}\n")
+    return DeleteDialectOk(ok=True, deleted=dialect_id)
 
 
 def enable_tcp_nodelay() -> None:
@@ -1669,7 +1967,7 @@ def pcm_silence(samples: int, sample_rate: int = 16000) -> bytes:
 
 
 def self_check() -> None:
-    global SYNTHESIZE, MODEL, VOICES, SAMPLE_RATE, DEVICE, PRECISION, PROMPT_SECONDS
+    global SYNTHESIZE, MODEL, VOICES, DIALECTS, SAMPLE_RATE, DEVICE, PRECISION, PROMPT_SECONDS
 
     @contextlib.contextmanager
     def scratch(prefix: str):
@@ -1803,6 +2101,7 @@ def self_check() -> None:
     check_prompt()
     audio_io.self_check()
     voice_store.self_check()
+    dialects.self_check()
 
     assert clean_prompt_text("<|endofprompt|>你好。") == "你好。"
     assert clean_prompt_text("  你 好  ") == "你 好"
@@ -1847,17 +2146,55 @@ def self_check() -> None:
         sample_rate = 24000
 
         def __init__(self) -> None:
-            self.spk2info: dict[str, dict[str, str]] = {}
+            self.frontend = type("FakeFrontend", (), {"spk2info": {}})()
+            self.zero_shot_calls: list[tuple[str, str]] = []
+            self.instruct_calls: list[tuple[str, str, str]] = []
 
         def add_zero_shot_spk(self, prompt_text, prompt_wav, zero_shot_spk_id) -> bool:
             path = Path(str(prompt_wav))
             if not path.is_file():
                 return False
-            self.spk2info[zero_shot_spk_id] = {
+            self.frontend.spk2info[zero_shot_spk_id] = {
                 "prompt_text": prompt_text,
                 "prompt_wav": str(path),
             }
             return True
+
+        def _speech_chunk(self) -> dict[str, object]:
+            class _FakeSpeech:
+                def detach(self):
+                    return self
+
+                def float(self):
+                    return self
+
+                def cpu(self):
+                    return self
+
+                def squeeze(self):
+                    return self
+
+                def clamp(self, _low, _high):
+                    return self
+
+                def numpy(self):
+                    import numpy as np
+
+                    return np.zeros(240, dtype=np.float32)
+
+            return {"tts_speech": _FakeSpeech()}
+
+        def inference_zero_shot(
+            self, tts_text, _prompt_a, _prompt_b, zero_shot_spk_id="", stream=False, speed=1.0
+        ):
+            self.zero_shot_calls.append((tts_text, zero_shot_spk_id))
+            yield self._speech_chunk()
+
+        def inference_instruct2(
+            self, tts_text, instruct_text, prompt_wav, zero_shot_spk_id="", stream=False, speed=1.0
+        ):
+            self.instruct_calls.append((tts_text, instruct_text, zero_shot_spk_id))
+            yield self._speech_chunk()
 
     voice_home = Path(tempfile.gettempdir()) / f"qiling-server-voices-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     voice_home.mkdir(parents=True)
@@ -1906,6 +2243,7 @@ def self_check() -> None:
             prompt_text_file=Path("unused.txt"),
             device="cpu",
             voices=library_home / "voices",
+            dialects_config=library_home / dialects.DIALECTS_FILE,
         )
         warnings = load_voice_library(library_paths, cosyvoice3_prompt(builtin_prompt_text))
         assert warnings == [], warnings
@@ -1914,7 +2252,7 @@ def self_check() -> None:
         assert VOICES.count() == 2
         assert VOICES.get(voice_store.BUILTIN_ID).meta.name == "诗琚·改"
         assert VOICES.get("pet-a").meta.prompt_seconds == 3.0
-        assert "pet-a" in MODEL.spk2info
+        assert "pet-a" in MODEL.frontend.spk2info
         assert VOICES.get("pet-a").prompt_text == "这是启动时扫描到的参考音。"
     VOICES = None
     MODEL = FakeModel()
@@ -1936,6 +2274,8 @@ def self_check() -> None:
             prompt_wav=builtin_prompt_wav,
         )
     )
+    DIALECTS = dialects.DialectStore(voice_home / dialects.DIALECTS_FILE)
+    DIALECTS.load()
 
     seen: list[tuple[str, str]] = []
 
@@ -2005,6 +2345,11 @@ def self_check() -> None:
         assert b"swagger" in page.lower()
         assert b"responseInterceptor: playWav" in page
         assert b"createObjectURL" in page
+        status, content_type, demo_page = call("GET", "/demo")
+        assert status == 200, demo_page[:200]
+        assert "text/html" in content_type
+        assert b"POST /v1/audio/speech" in demo_page
+        assert b"/v1/dialects" in demo_page
         status, _, redoc = call("GET", "/redoc")
         assert status == 200 and b"redoc" in redoc.lower()
         status, _, spec_bytes = call("GET", "/openapi.json")
@@ -2019,6 +2364,8 @@ def self_check() -> None:
             "/v1/voices/{voice_id}",
             "/v1/voices/{voice_id}/prompt",
             "/v1/voices/{voice_id}/default",
+            "/v1/dialects",
+            "/v1/dialects/{dialect_id}",
         } <= set(spec["paths"])
         speech_spec = spec["paths"]["/v1/audio/speech"]["post"]
         assert "audio/wav" in speech_spec["responses"]["200"]["content"]
@@ -2026,6 +2373,7 @@ def self_check() -> None:
         props = spec["components"]["schemas"][schema_name]["properties"]
         assert "input" in props and "text" in props and "request_id" in props
         assert "voice" in props and "voice_id" in props
+        assert "dialect" in props
         assert "fen" not in props
         assert "prompt_wav" not in props
         assert "prompt_text" not in props
@@ -2157,8 +2505,8 @@ def self_check() -> None:
         assert created["voice"]["tags"] == ["宠物", "红方"]
         assert created["voice"]["builtin"] is False
         assert abs(created["voice"]["promptSeconds"] - 3.0) < 0.02
-        assert "pet-a" in MODEL.spk2info
-        assert "这是宠物A的参考音" in MODEL.spk2info["pet-a"]["prompt_text"]
+        assert "pet-a" in MODEL.frontend.spk2info
+        assert "这是宠物A的参考音" in MODEL.frontend.spk2info["pet-a"]["prompt_text"]
 
         status, _, data = upload(
             "POST",
@@ -2262,6 +2610,54 @@ def self_check() -> None:
         assert status == 200 and headers.get("x-voice-id") == "pet-a"
         assert seen[-1] == ("别名也行。", "pet-a")
 
+        status, _, data = call("GET", "/v1/dialects")
+        assert status == 200, data
+        dialect_list = json.loads(data)
+        assert dialect_list["ok"] is True
+        assert len(dialect_list["dialects"]) == len(dialects.BUILTIN_IDS)
+        assert dialect_list["dialects"][0]["builtin"] is True
+        assert dialect_list["dialects"][0]["id"] == "yue"
+
+        status, _, data = call(
+            "POST",
+            "/v1/dialects",
+            {"id": "demo-wu", "name": "吴语", "instruct": "请用吴语表达。"},
+        )
+        assert status == 200, data
+        created_dialect = json.loads(data)["dialect"]
+        assert created_dialect["id"] == "demo-wu"
+        assert created_dialect["builtin"] is False
+        status, _, data = call("GET", "/v1/dialects")
+        assert len(json.loads(data)["dialects"]) == len(dialects.BUILTIN_IDS) + 1
+
+        status, _, data = call("DELETE", "/v1/dialects/sichuan")
+        assert status == 400 and b"builtin_dialect" in data
+        status, _, data = call("DELETE", "/v1/dialects/nope-dialect")
+        assert status == 404 and b"dialect_not_found" in data
+
+        instruct_before = len(MODEL.instruct_calls)
+        cache_id = dialects.cache_id("pet-a", "sichuan")
+        status, headers, audio = call_with_headers(
+            "POST",
+            "/v1/audio/speech",
+            {"input": "蜀地方言。", "voice": "pet-a", "dialect": "sichuan", "request_id": 30},
+        )
+        assert status == 200, audio
+        assert headers.get("x-dialect-id") == "sichuan"
+        assert audio.startswith(b"RIFF")
+        assert len(MODEL.instruct_calls) == instruct_before + 1
+        last_instruct = MODEL.instruct_calls[-1]
+        assert "四川话" in last_instruct[1]
+        assert last_instruct[2] == cache_id
+        assert cache_id in MODEL.frontend.spk2info
+
+        status, _, data = call(
+            "POST",
+            "/v1/audio/speech",
+            {"input": "方言不存在。", "voice": "pet-a", "dialect": "missing-dialect"},
+        )
+        assert status == 404 and b"dialect_not_found" in data
+
         status, _, data = call("POST", "/v1/voices/pet-a/default")
         assert status == 200 and json.loads(data)["defaultVoice"] == "pet-a"
         status, _, data = call("GET", "/health")
@@ -2285,7 +2681,8 @@ def self_check() -> None:
         replaced = json.loads(data)["voice"]
         assert replaced["id"] == "pet-a"
         assert abs(replaced["promptSeconds"] - 4.0) < 0.02
-        assert "这是替换后的参考音" in MODEL.spk2info["pet-a"]["prompt_text"]
+        assert "这是替换后的参考音" in MODEL.frontend.spk2info["pet-a"]["prompt_text"]
+        assert cache_id not in MODEL.frontend.spk2info
         status, _, data = upload(
             "PUT",
             f"/v1/voices/{voice_store.BUILTIN_ID}/prompt",
@@ -2427,8 +2824,11 @@ def self_check() -> None:
         status, _, data = call("DELETE", "/v1/voices/pet-a")
         assert status == 200, data
         assert json.loads(data)["deleted"] == "pet-a"
-        assert "pet-a" not in MODEL.spk2info
+        assert "pet-a" not in MODEL.frontend.spk2info
+        assert cache_id not in MODEL.frontend.spk2info
         assert not (VOICES.root / "pet-a").exists()
+        status, _, _ = call("DELETE", "/v1/dialects/demo-wu")
+        assert status == 200
         status, _, data = call("GET", "/health")
         health_json = json.loads(data)
         assert health_json["defaultVoice"] == voice_store.BUILTIN_ID
@@ -2442,6 +2842,7 @@ def self_check() -> None:
         SYNTHESIZE = None
         MODEL = None
         VOICES = None
+        DIALECTS = None
         server.should_exit = True
         thread.join(timeout=5)
         shutil.rmtree(voice_home, ignore_errors=True)
@@ -2485,7 +2886,7 @@ def main(argv: list[str] | None = None) -> int:
         print(problem, file=sys.stderr)
         return 2
 
-    global MODEL, VOICES, SAMPLE_RATE, DEVICE, PRECISION, PROMPT_SECONDS, UTTERANCE_CHARS
+    global MODEL, VOICES, DIALECTS, SAMPLE_RATE, DEVICE, PRECISION, PROMPT_SECONDS, UTTERANCE_CHARS
     duration = wav_duration_secs(paths.prompt_wav)
     PROMPT_SECONDS = float(duration or 0)
     UTTERANCE_CHARS = utterance_limit(os.environ)
@@ -2522,6 +2923,10 @@ def main(argv: list[str] | None = None) -> int:
         traceback.print_exc(file=sys.stderr)
         VOICES = voice_store.VoiceStore(paths.voices)
         VOICES.install_builtin(build_builtin_preset(paths, prompt))
+    DIALECTS = dialects.DialectStore(paths.dialects_config)
+    DIALECTS.load()
+    for warning in DIALECTS.warnings:
+        print(f"qiling dialect: {warning}", file=sys.stderr)
     assert VOICES is not None
     default_voice = VOICES.default_voice()
     PROMPT_SECONDS = default_voice.meta.prompt_seconds if default_voice is not None else PROMPT_SECONDS

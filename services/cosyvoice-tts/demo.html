@@ -1,0 +1,1414 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eef2ed">
+  <title>CosyVoice 对话演示 · 器灵</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #eef2ed;
+      --surface: #fffefa;
+      --ink: #292b25;
+      --muted: #65665d;
+      --line: #d9d7cc;
+      --green: #285d36;
+      --green-dark: #1d4729;
+      --orange: #a64c12;
+      --soft-green: #edf3eb;
+      --soft-orange: #fbf0e5;
+      --focus: #9b4b12;
+      font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      background: var(--paper);
+      scroll-padding-block: 1.5rem;
+    }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      line-height: 1.55;
+      overflow-wrap: break-word;
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+      font-size: max(1rem, 1em);
+    }
+
+    button,
+    input,
+    select,
+    textarea,
+    a {
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    :where(button, input, select, textarea, a):focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 3px;
+    }
+
+    a {
+      color: var(--green-dark);
+      text-underline-offset: 0.2em;
+    }
+
+    a:hover {
+      color: var(--orange);
+    }
+
+    .page {
+      width: min(1160px, calc(100% - 48px));
+      margin-inline: auto;
+    }
+
+    .topbar {
+      min-height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      color: var(--ink);
+      font-size: 0.95rem;
+      font-weight: 720;
+      text-decoration: none;
+    }
+
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      color: var(--green);
+    }
+
+    .topbar nav {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      flex-wrap: wrap;
+      font-size: 0.9rem;
+    }
+
+    .topbar nav a {
+      min-block-size: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    main {
+      padding-block: 54px 72px;
+    }
+
+    .intro {
+      max-width: 780px;
+      margin-bottom: 30px;
+    }
+
+    h1,
+    h2,
+    h3,
+    p {
+      margin-top: 0;
+    }
+
+    h1 {
+      max-width: 16ch;
+      margin-bottom: 14px;
+      font-family: "Noto Serif SC", "Songti SC", "SimSun", serif;
+      font-size: clamp(2.2rem, 5vw, 3.8rem);
+      font-weight: 650;
+      letter-spacing: -0.035em;
+      line-height: 1.17;
+      text-wrap: balance;
+    }
+
+    .intro p {
+      max-width: 66ch;
+      margin-bottom: 0;
+      color: var(--muted);
+      font-size: 1.05rem;
+      text-wrap: pretty;
+    }
+
+    .connection {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+      gap: 12px 20px;
+      padding: 18px 20px;
+      margin-bottom: 24px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+    }
+
+    .connection-field {
+      display: grid;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .connection-field label,
+    .field label,
+    .turn-field label {
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 650;
+    }
+
+    input,
+    select,
+    textarea {
+      width: 100%;
+      min-width: 0;
+      min-block-size: 46px;
+      padding: 10px 12px;
+      border: 1px solid #bbbbae;
+      border-radius: 7px;
+      background: #fff;
+      color: var(--ink);
+    }
+
+    select {
+      cursor: pointer;
+    }
+
+    textarea {
+      min-block-size: 74px;
+      resize: vertical;
+      line-height: 1.5;
+    }
+
+    .connection-actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .service-status {
+      max-width: 250px;
+      color: var(--muted);
+      font-size: 0.83rem;
+      line-height: 1.35;
+    }
+
+    .service-status[data-state="ok"] {
+      color: var(--green-dark);
+    }
+
+    .service-status[data-state="error"] {
+      color: #8b321f;
+    }
+
+    .button {
+      min-block-size: 46px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: var(--green);
+      color: #fff;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+
+    .button:hover:not(:disabled) {
+      background: var(--green-dark);
+    }
+
+    .button:disabled {
+      background: #62695f;
+      cursor: not-allowed;
+    }
+
+    .button.secondary {
+      border-color: #9b9d91;
+      background: transparent;
+      color: var(--ink);
+    }
+
+    .button.secondary:hover:not(:disabled) {
+      border-color: var(--green);
+      background: var(--soft-green);
+      color: var(--green-dark);
+    }
+
+    .button.quiet {
+      min-block-size: 40px;
+      padding: 7px 10px;
+      border-color: transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+
+    .button.quiet:hover:not(:disabled) {
+      background: var(--soft-orange);
+      color: #762f0d;
+    }
+
+    .button.stop {
+      border-color: #a54634;
+      background: #fff;
+      color: #8b321f;
+    }
+
+    .button.stop:hover:not(:disabled) {
+      background: #fcf0ed;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(280px, 0.85fr);
+      align-items: start;
+      gap: 24px;
+    }
+
+    .studio,
+    .reference {
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+    }
+
+    .studio {
+      padding: 24px;
+    }
+
+    .reference {
+      padding: 22px;
+    }
+
+    .section-heading {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+
+    .section-heading h2,
+    .reference h2 {
+      margin-bottom: 5px;
+      font-size: 1.3rem;
+      line-height: 1.3;
+      text-wrap: balance;
+    }
+
+    .section-heading p,
+    .reference-intro {
+      margin-bottom: 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+      text-wrap: pretty;
+    }
+
+    .endpoint-tag {
+      flex: none;
+      padding: 6px 9px;
+      border: 1px solid #c9d6c6;
+      border-radius: 5px;
+      background: var(--soft-green);
+      color: var(--green-dark);
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 0.75rem;
+      overflow-wrap: anywhere;
+    }
+
+    .dialogue-controls {
+      min-width: 0;
+      padding: 0;
+      margin: 0;
+      border: 0;
+    }
+
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .speaker-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      padding: 15px;
+      margin-bottom: 20px;
+      border: 1px solid #d5dccf;
+      border-radius: 9px;
+      background: #f4f7f1;
+    }
+
+    .speaker-field {
+      display: grid;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .speaker-label {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--ink);
+      font-size: 0.87rem;
+      font-weight: 700;
+    }
+
+    .speaker-label small {
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 450;
+    }
+
+    .voice-note,
+    .hint {
+      margin: 9px 0 0;
+      color: var(--muted);
+      font-size: 0.82rem;
+      text-wrap: pretty;
+    }
+
+    .turn-list {
+      padding: 0;
+      margin: 0;
+      list-style: none;
+    }
+
+    .turn {
+      padding: 19px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .turn-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .turn-number {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 730;
+    }
+
+    .turn-number::before {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--orange);
+      content: "";
+    }
+
+    .turn-fields {
+      display: grid;
+      grid-template-columns: minmax(145px, 0.8fr) minmax(150px, 1fr);
+      gap: 12px;
+      margin-bottom: 11px;
+    }
+
+    .turn-field {
+      display: grid;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .turn-field select {
+      min-block-size: 42px;
+      padding-block: 8px;
+      font-size: 0.91rem;
+    }
+
+    .turn textarea {
+      display: block;
+    }
+
+    .turn-result {
+      min-height: 4px;
+      margin-top: 10px;
+    }
+
+    .turn-result audio {
+      display: block;
+      width: 100%;
+      min-height: 42px;
+    }
+
+    .turn-status {
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    .turn-status[data-state="error"] {
+      color: #8b321f;
+    }
+
+    .studio-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+    }
+
+    .studio-actions .button.primary {
+      min-width: 180px;
+    }
+
+    .work-status {
+      min-height: 1.5em;
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+
+    .work-status[data-state="error"] {
+      color: #8b321f;
+    }
+
+    .reference h2 {
+      margin-bottom: 8px;
+    }
+
+    .api-list {
+      display: grid;
+      grid-template-columns: max-content minmax(0, 1fr);
+      gap: 10px 12px;
+      padding: 17px 0;
+      margin: 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 0.82rem;
+    }
+
+    .api-list dt {
+      color: var(--green-dark);
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-weight: 700;
+    }
+
+    .api-list dd {
+      min-width: 0;
+      margin: 0;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+
+    .reference h3 {
+      margin: 20px 0 9px;
+      font-size: 0.98rem;
+    }
+
+    .code-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .code-heading h3 {
+      margin-bottom: 8px;
+    }
+
+    pre {
+      max-width: 100%;
+      padding: 14px;
+      margin: 0;
+      overflow: auto;
+      border: 1px solid #d8d8ce;
+      border-radius: 8px;
+      background: #f1f1eb;
+      color: #272a24;
+      font: 0.78rem/1.6 ui-monospace, "Cascadia Code", Consolas, monospace;
+      tab-size: 2;
+      white-space: pre;
+    }
+
+    pre code {
+      font: inherit;
+    }
+
+    .reference .hint {
+      margin-top: 10px;
+    }
+
+    .register {
+      padding: 22px 24px;
+      margin-top: 24px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+    }
+
+    .register summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-block-size: 44px;
+      color: var(--ink);
+      font-weight: 720;
+      cursor: pointer;
+      list-style-position: outside;
+    }
+
+    .register summary::marker {
+      color: var(--orange);
+    }
+
+    .register summary span {
+      color: var(--muted);
+      font-size: 0.83rem;
+      font-weight: 450;
+      text-align: right;
+    }
+
+    .register-body {
+      max-width: 760px;
+      padding-top: 16px;
+    }
+
+    .register-body > p {
+      max-width: 68ch;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .register-form {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .field {
+      display: grid;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .field.wide {
+      grid-column: 1 / -1;
+    }
+
+    .field input[type="file"] {
+      padding: 7px;
+      font-size: 0.9rem;
+    }
+
+    .register-submit {
+      grid-column: 1 / -1;
+      justify-self: start;
+    }
+
+    footer {
+      padding-block: 20px 34px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    footer p {
+      margin: 0;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    @media (max-width: 840px) {
+      .workspace {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .reference {
+        order: 2;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .page {
+        width: min(100% - 32px, 560px);
+      }
+
+      .topbar {
+        align-items: stretch;
+        flex-direction: column;
+        gap: 2px;
+        padding-block: 8px;
+      }
+
+      .brand {
+        align-self: flex-start;
+        white-space: nowrap;
+      }
+
+      .topbar nav {
+        width: 100%;
+        justify-content: flex-start;
+        gap: 20px;
+      }
+
+      .topbar nav a {
+        min-block-size: 40px;
+      }
+
+      main {
+        padding-block: 38px 48px;
+      }
+
+      .connection {
+        grid-template-columns: minmax(0, 1fr);
+        padding: 15px;
+      }
+
+      .connection-actions {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .service-status {
+        max-width: none;
+      }
+
+      .studio,
+      .reference {
+        padding: 18px;
+      }
+
+      .section-heading {
+        display: block;
+      }
+
+      .endpoint-tag {
+        display: inline-block;
+        margin-top: 10px;
+      }
+
+      .speaker-grid,
+      .register-form {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .turn-fields {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+      }
+
+      .register {
+        padding: 17px;
+      }
+
+      .register summary {
+        align-items: flex-start;
+      }
+
+      .register summary span {
+        max-width: 45%;
+      }
+    }
+
+    @media (pointer: coarse) {
+      .button,
+      .topbar nav a {
+        min-block-size: 48px;
+      }
+
+      input,
+      select,
+      textarea {
+        min-block-size: 48px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar page">
+    <a class="brand" href="#main" aria-label="器灵 CosyVoice 对话演示">
+      <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M4 17h4l3-8 5 15 4-12 3 5h5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>器灵 <span aria-hidden="true">/</span> CosyVoice</span>
+    </a>
+    <nav aria-label="页面导航">
+      <a href="/docs">API 文档</a>
+      <a href="#voice-registration">添加角色音色</a>
+    </nav>
+  </header>
+
+  <main class="page" id="main">
+    <section class="intro" aria-labelledby="page-title">
+      <h1 id="page-title">一个模型，多种角色与方言。</h1>
+      <p>给每个角色选择音色，在每一句台词上指定方言。下方工作台会逐句调用本机 CosyVoice 服务，并把 WAV 播放器放回对应台词。</p>
+    </section>
+
+    <section class="connection" aria-label="服务连接">
+      <div class="connection-field">
+        <label for="api-base">CosyVoice 服务地址</label>
+        <input id="api-base" name="api-base" type="url" spellcheck="false" autocapitalize="none" aria-describedby="api-base-hint">
+        <span class="hint" id="api-base-hint">推荐从本服务的 <code>/demo</code> 同源打开。修改为其他地址时，服务端需允许浏览器跨源请求。</span>
+      </div>
+      <div class="connection-actions">
+        <p class="service-status" id="service-status" role="status" aria-live="polite" aria-atomic="true">正在连接本机服务…</p>
+        <button class="button secondary" id="refresh-service" type="button">重新连接</button>
+      </div>
+    </section>
+
+    <div class="workspace">
+      <section class="studio" aria-labelledby="studio-title">
+        <div class="section-heading">
+          <div>
+            <h2 id="studio-title">对话工作台</h2>
+            <p>先为角色分配音色，再逐句编辑说话人和方言。</p>
+          </div>
+          <span class="endpoint-tag">POST /v1/audio/speech</span>
+        </div>
+
+        <fieldset class="dialogue-controls" id="dialogue-controls">
+          <legend class="visually-hidden">配置角色和对话台词</legend>
+          <div class="speaker-grid">
+            <div class="speaker-field">
+              <label class="speaker-label" for="voice-a">角色 A <small>每句可单独选方言</small></label>
+              <select id="voice-a" name="voice-a" data-speaker="a" aria-describedby="voice-note"></select>
+            </div>
+            <div class="speaker-field">
+              <label class="speaker-label" for="voice-b">角色 B <small>同一引擎，另一种音色</small></label>
+              <select id="voice-b" name="voice-b" data-speaker="b" aria-describedby="voice-note"></select>
+            </div>
+            <p class="voice-note" id="voice-note">正在读取本机可用音色…</p>
+          </div>
+
+          <ol class="turn-list" id="turn-list" aria-label="对话台词"></ol>
+          <button class="button secondary" id="add-turn" type="button">＋ 添加一句</button>
+        </fieldset>
+
+        <div class="studio-actions">
+          <button class="button primary" id="generate" type="button" disabled>生成整段对话</button>
+          <button class="button stop" id="stop" type="button" hidden>停止生成</button>
+          <p class="hint">每句返回一段 WAV；不会自动播放，生成后可分别试听。</p>
+        </div>
+        <p class="work-status" id="work-status" role="status" aria-live="polite" aria-atomic="true"></p>
+      </section>
+
+      <aside class="reference" aria-labelledby="api-title">
+        <h2 id="api-title">调用方式</h2>
+        <p class="reference-intro">对话按台词顺序发送请求。音色决定角色声音；方言是可选的逐句参数。</p>
+
+        <dl class="api-list">
+          <dt>GET</dt><dd><code>/v1/health</code> 检查模型状态</dd>
+          <dt>GET</dt><dd><code>/v1/voices</code> 获取音色 ID</dd>
+          <dt>GET</dt><dd><code>/v1/dialects</code> 获取方言 ID</dd>
+          <dt>POST</dt><dd><code>/v1/audio/speech</code> 返回 WAV</dd>
+        </dl>
+
+        <div class="code-heading">
+          <h3>当前台词的请求</h3>
+          <button class="button quiet" id="copy-example" type="button">复制示例</button>
+        </div>
+        <pre role="region" aria-label="语音合成 fetch 调用示例" tabindex="0"><code id="request-example">const response = await fetch("/v1/audio/speech", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    input: "今天咱们用四川话聊一段。",
+    voice: "child-girl-zero-shot",
+    dialect: "sichuan",
+    request_id: 1
+  })
+});
+if (!response.ok) throw new Error(await response.text());
+const wav = await response.blob();</code></pre>
+        <p class="hint">不传 <code>dialect</code> 即使用普通话；传入方言 ID 后，仍由同一个 <code>voice</code> 发声。试听调用使用整段 WAV 响应。</p>
+
+        <details>
+          <summary>注册自定义方言</summary>
+          <p class="hint">方言的 <code>instruct</code> 可以直接写「请用吴语表达。」</p>
+          <pre role="region" aria-label="注册自定义方言的 JSON 示例" tabindex="0"><code>POST /v1/dialects
+Content-Type: application/json
+
+{
+  "id": "demo-wu",
+  "name": "吴语",
+  "instruct": "请用吴语表达。"
+}</code></pre>
+        </details>
+      </aside>
+    </div>
+
+    <details class="register" id="voice-registration">
+      <summary>
+        注册一个新角色音色
+        <span>上传一次参考音，之后用 voice ID 复用</span>
+      </summary>
+      <div class="register-body">
+        <p>选择 1–30 秒的单人干声（推荐 3–10 秒），填写与录音严格对应的逐字稿。支持 WAV、MP3、M4A，文件不超过 10 MB。</p>
+        <form class="register-form" id="register-form" aria-labelledby="register-title">
+          <h2 class="visually-hidden" id="register-title">注册角色音色</h2>
+          <div class="field">
+            <label for="voice-name">角色显示名</label>
+            <input id="voice-name" name="name" maxlength="80" placeholder="例如：旁白 A">
+          </div>
+          <div class="field">
+            <label for="voice-id">音色 ID（可选）</label>
+            <input id="voice-id" name="voice_id" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" autocapitalize="none" spellcheck="false" placeholder="例如：narrator-a">
+          </div>
+          <div class="field wide">
+            <label for="prompt-audio">参考音频</label>
+            <input id="prompt-audio" name="prompt_audio" type="file" accept=".wav,.mp3,.m4a,audio/wav,audio/mpeg,audio/mp4" required>
+          </div>
+          <div class="field wide">
+            <label for="prompt-text">参考音频逐字稿</label>
+            <textarea id="prompt-text" name="prompt_text" maxlength="500" required placeholder="准确写下录音里说的内容"></textarea>
+          </div>
+          <button class="button register-submit" type="submit">上传并注册音色</button>
+        </form>
+      </div>
+    </details>
+  </main>
+
+  <footer class="page">
+    <p>本地 CosyVoice 3 服务 · 参考音与合成请求保留在本机。接口细节见 <a href="/docs">Swagger 文档</a>。</p>
+  </footer>
+
+  <script>
+    const apiBase = document.getElementById("api-base");
+    const serviceStatus = document.getElementById("service-status");
+    const voiceA = document.getElementById("voice-a");
+    const voiceB = document.getElementById("voice-b");
+    const voiceNote = document.getElementById("voice-note");
+    const turnList = document.getElementById("turn-list");
+    const dialogueControls = document.getElementById("dialogue-controls");
+    const generateButton = document.getElementById("generate");
+    const stopButton = document.getElementById("stop");
+    const refreshServiceButton = document.getElementById("refresh-service");
+    const workStatus = document.getElementById("work-status");
+    const requestExample = document.getElementById("request-example");
+    const voices = [];
+    const dialects = [];
+    const audioUrls = new Set();
+    let turns = [
+      { speaker: "a", dialect: "sichuan", text: "今天咱们用四川话聊一段，看看两个角色接话的感觉。" },
+      { speaker: "b", dialect: "yue", text: "好呀！我来换成广东话回应你。" },
+      { speaker: "a", dialect: "sichuan", text: "角色不变，只要换一个方言，就能比较不同的表达。" },
+      { speaker: "b", dialect: "", text: "每一句都可以单独指定角色和方言。" }
+    ];
+    let requestSequence = 0;
+    let activeRequestId = null;
+    let activeController = null;
+    let isGenerating = false;
+    let serviceReady = false;
+    let stopRequested = false;
+    let cancelError = null;
+
+    apiBase.value = location.protocol === "http:" || location.protocol === "https:"
+      ? location.origin
+      : "http://127.0.0.1:8765";
+
+    function setServiceStatus(message, state) {
+      serviceStatus.textContent = message;
+      serviceStatus.dataset.state = state || "neutral";
+    }
+
+    function setWorkStatus(message, state) {
+      workStatus.textContent = message;
+      workStatus.dataset.state = state || "neutral";
+    }
+
+    function endpoint(path) {
+      const base = new URL(apiBase.value.trim());
+      if (base.protocol !== "http:" && base.protocol !== "https:") {
+        throw new Error("服务地址必须以 http:// 或 https:// 开头。");
+      }
+      return base.href.replace(/\/+$/, "") + path;
+    }
+
+    async function readError(response) {
+      const body = await response.text();
+      let detail = body;
+      try {
+        const parsed = JSON.parse(body);
+        detail = parsed.error || parsed.detail || body;
+      } catch {
+        detail = body;
+      }
+      return new Error(`HTTP ${response.status}${detail ? `：${detail}` : ""}`);
+    }
+
+    async function getJSON(path) {
+      let response;
+      try {
+        response = await fetch(endpoint(path), { headers: { Accept: "application/json" } });
+      } catch (error) {
+        if (error instanceof TypeError) {
+          throw new Error("连接失败或被浏览器跨源策略拦截。请从 http://127.0.0.1:8765/demo 打开本页，并确认服务已启动。");
+        }
+        throw error;
+      }
+      if (!response.ok) throw await readError(response);
+      return response.json();
+    }
+
+    function appendOptions(select, items, selected, emptyLabel) {
+      select.replaceChildren();
+      if (emptyLabel) {
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = emptyLabel;
+        select.append(placeholder);
+      }
+      for (const item of items) {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = `${item.name} · ${item.id}`;
+        select.append(option);
+      }
+      if (selected && [...select.options].some(option => option.value === selected)) {
+        select.value = selected;
+      }
+      if (items.length === 0) select.disabled = true;
+      else select.disabled = false;
+    }
+
+    function refreshVoiceOptions() {
+      const previousA = voiceA.value;
+      const previousB = voiceB.value;
+      appendOptions(voiceA, voices, previousA || voices[0]?.id, "连接服务后加载音色");
+      const secondVoice = voices.find(voice => voice.id !== voiceA.value);
+      appendOptions(voiceB, voices, previousB || secondVoice?.id || voices[0]?.id, "连接服务后加载音色");
+      voiceNote.textContent = voices.length > 1
+        ? `已加载 ${voices.length} 个音色，可为两个角色分配不同声音。`
+        : voices.length === 1
+          ? "目前只有一个可用音色；注册另一个参考音后，角色 A 和 B 就能使用不同声音。"
+          : "服务连接后会自动读取可用音色；也可在下方注册新角色。";
+      generateButton.disabled = !serviceReady || voices.length === 0 || isGenerating;
+      renderTurns();
+    }
+
+    function renderTurns(focusIndex) {
+      turnList.replaceChildren();
+      turns.forEach((turn, index) => {
+        const item = document.createElement("li");
+        item.className = "turn";
+        item.dataset.index = String(index);
+
+        const head = document.createElement("div");
+        head.className = "turn-head";
+        const number = document.createElement("span");
+        number.className = "turn-number";
+        number.textContent = `第 ${index + 1} 句`;
+        const remove = document.createElement("button");
+        remove.className = "button quiet";
+        remove.type = "button";
+        remove.textContent = "移除";
+        remove.setAttribute("aria-label", `移除第 ${index + 1} 句`);
+        remove.addEventListener("click", () => {
+          turns.splice(index, 1);
+          renderTurns(Math.max(0, Math.min(index, turns.length - 1)));
+        });
+        head.append(number, remove);
+
+        const fields = document.createElement("div");
+        fields.className = "turn-fields";
+        const speakerField = document.createElement("div");
+        speakerField.className = "turn-field";
+        const speakerLabel = document.createElement("label");
+        speakerLabel.textContent = "说话角色";
+        const speakerSelect = document.createElement("select");
+        speakerSelect.id = `speaker-${index}`;
+        speakerSelect.name = `speaker-${index}`;
+        speakerLabel.htmlFor = speakerSelect.id;
+        speakerSelect.setAttribute("aria-label", `第 ${index + 1} 句的说话角色`);
+        for (const [id, label] of [["a", "角色 A"], ["b", "角色 B"]]) {
+          const option = document.createElement("option");
+          option.value = id;
+          option.textContent = label;
+          speakerSelect.append(option);
+        }
+        speakerSelect.value = turn.speaker;
+        speakerSelect.addEventListener("change", () => {
+          turn.speaker = speakerSelect.value;
+          updateRequestExample();
+        });
+        speakerField.append(speakerLabel, speakerSelect);
+
+        const dialectField = document.createElement("div");
+        dialectField.className = "turn-field";
+        const dialectLabel = document.createElement("label");
+        dialectLabel.textContent = "方言 / 口音";
+        const dialectSelect = document.createElement("select");
+        dialectSelect.id = `dialect-${index}`;
+        dialectSelect.name = `dialect-${index}`;
+        dialectLabel.htmlFor = dialectSelect.id;
+        dialectSelect.setAttribute("aria-label", `第 ${index + 1} 句的方言`);
+        const mandarin = document.createElement("option");
+        mandarin.value = "";
+        mandarin.textContent = "普通话（不传 dialect）";
+        dialectSelect.append(mandarin);
+        for (const dialect of dialects) {
+          const option = document.createElement("option");
+          option.value = dialect.id;
+          option.textContent = `${dialect.name} · ${dialect.id}`;
+          dialectSelect.append(option);
+        }
+        if ([...dialectSelect.options].some(option => option.value === turn.dialect)) {
+          dialectSelect.value = turn.dialect;
+        } else {
+          dialectSelect.value = "";
+        }
+        dialectSelect.addEventListener("change", () => {
+          turn.dialect = dialectSelect.value;
+          updateRequestExample();
+        });
+        dialectField.append(dialectLabel, dialectSelect);
+        fields.append(speakerField, dialectField);
+
+        const textLabel = document.createElement("label");
+        textLabel.className = "visually-hidden";
+        textLabel.textContent = `第 ${index + 1} 句台词`;
+        const textArea = document.createElement("textarea");
+        textArea.name = `line-${index}`;
+        textArea.required = true;
+        textArea.maxLength = 400;
+        textArea.value = turn.text;
+        textArea.setAttribute("aria-label", `第 ${index + 1} 句台词`);
+        textArea.addEventListener("input", () => {
+          turn.text = textArea.value;
+          updateRequestExample();
+        });
+        textLabel.htmlFor = `line-${index}`;
+        textArea.id = `line-${index}`;
+        const result = document.createElement("div");
+        result.className = "turn-result";
+        item.append(head, fields, textLabel, textArea, result);
+        turnList.append(item);
+      });
+      updateRequestExample();
+      if (Number.isInteger(focusIndex) && turns.length > 0) {
+        const target = turnList.querySelector(`[data-index="${focusIndex}"] textarea`);
+        target?.focus();
+      }
+    }
+
+    function updateRequestExample() {
+      const firstTurn = turns[0];
+      if (!firstTurn) {
+        requestExample.textContent = "添加一句台词后，这里会显示对应的请求参数。";
+        return;
+      }
+      const voiceId = firstTurn.speaker === "b" ? voiceB.value : voiceA.value;
+      const payload = {
+        input: firstTurn.text,
+        voice: voiceId || "child-girl-zero-shot",
+        ...(firstTurn.dialect ? { dialect: firstTurn.dialect } : {}),
+        request_id: 1
+      };
+      const prettyPayload = JSON.stringify(payload, null, 2).split("\n").join("\n  ");
+      requestExample.textContent = [
+        'const response = await fetch("/v1/audio/speech", {',
+        '  method: "POST",',
+        '  headers: { "Content-Type": "application/json" },',
+        `  body: JSON.stringify(${prettyPayload})`,
+        "});",
+        "if (!response.ok) throw new Error(await response.text());",
+        "const wav = await response.blob();"
+      ].join("\n");
+    }
+
+    async function loadService() {
+      setServiceStatus("正在读取模型、音色和方言…", "neutral");
+      try {
+        const [healthResult, voiceResult, dialectResult] = await Promise.allSettled([
+          getJSON("/v1/health"),
+          getJSON("/v1/voices"),
+          getJSON("/v1/dialects")
+        ]);
+        const errors = [];
+        if (healthResult.status === "fulfilled") {
+          const health = healthResult.value;
+          serviceReady = health.ok === true;
+          if (!serviceReady) errors.push("模型尚未就绪");
+        } else {
+          serviceReady = false;
+          errors.push(`健康检查：${healthResult.reason.message}`);
+        }
+        if (voiceResult.status === "fulfilled") {
+          voices.splice(0, voices.length, ...(voiceResult.value.voices || []));
+          refreshVoiceOptions();
+        } else {
+          errors.push(`音色列表：${voiceResult.reason.message}`);
+        }
+        if (dialectResult.status === "fulfilled") {
+          dialects.splice(0, dialects.length, ...(dialectResult.value.dialects || []));
+          renderTurns();
+        } else {
+          errors.push(`方言列表：${dialectResult.reason.message}`);
+        }
+        if (errors.length > 0) {
+          generateButton.disabled = !serviceReady || voices.length === 0;
+          setServiceStatus(errors.join("；"), "error");
+          return;
+        }
+        const health = healthResult.value;
+        setServiceStatus(`${health.engine} · ${voices.length} 个音色 · ${dialects.length} 种方言`, "ok");
+        setWorkStatus("服务已连接。选择角色与方言后，可以生成整段对话。");
+      } catch (error) {
+        serviceReady = false;
+        generateButton.disabled = true;
+        setServiceStatus(error.message || "读取服务状态失败。", "error");
+      }
+    }
+
+    function updateBusyState(busy) {
+      isGenerating = busy;
+      dialogueControls.disabled = busy;
+      generateButton.disabled = busy || !serviceReady || voices.length === 0;
+      stopButton.hidden = !busy;
+      refreshServiceButton.disabled = busy;
+      apiBase.disabled = busy;
+    }
+
+    function setTurnStatus(index, message, state) {
+      const item = turnList.querySelector(`[data-index="${index}"]`);
+      if (!item) return;
+      const result = item.querySelector(".turn-result");
+      result.replaceChildren();
+      const status = document.createElement("span");
+      status.className = "turn-status";
+      status.textContent = message;
+      if (state) status.dataset.state = state;
+      result.append(status);
+    }
+
+    async function responseError(response) {
+      const error = await readError(response);
+      return error;
+    }
+
+    async function generateConversation() {
+      if (isGenerating) return;
+      const lines = turns.map(turn => ({ ...turn }));
+      if (lines.length === 0) {
+        setWorkStatus("先添加至少一句台词。", "error");
+        return;
+      }
+      const missing = lines.findIndex(line => !line.text.trim());
+      if (missing !== -1) {
+        setWorkStatus(`第 ${missing + 1} 句还没有台词，请填写后再生成。`, "error");
+        turnList.querySelector(`[data-index="${missing}"] textarea`)?.focus();
+        return;
+      }
+      if (!voiceA.value || !voiceB.value) {
+        setWorkStatus("没有可用音色。请确认模型已加载，或先注册一个角色音色。", "error");
+        return;
+      }
+
+      updateBusyState(true);
+      stopRequested = false;
+      cancelError = null;
+      setWorkStatus(`开始生成 ${lines.length} 句对话…`);
+      try {
+        for (let index = 0; index < lines.length; index += 1) {
+          if (stopRequested) break;
+          const line = lines[index];
+          const voice = line.speaker === "b" ? voiceB.value : voiceA.value;
+          activeRequestId = `demo-${Date.now()}-${++requestSequence}`;
+          activeController = new AbortController();
+          setTurnStatus(index, "正在合成…");
+          setWorkStatus(`正在生成第 ${index + 1} / ${lines.length} 句…`);
+          const payload = {
+            input: line.text.trim(),
+            voice,
+            ...(line.dialect ? { dialect: line.dialect } : {}),
+            request_id: activeRequestId
+          };
+          let response;
+          try {
+            response = await fetch(endpoint("/v1/audio/speech"), {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Accept: "audio/wav" },
+              body: JSON.stringify(payload),
+              signal: activeController.signal
+            });
+          } catch (error) {
+            if (error.name === "AbortError") throw error;
+            throw new Error("请求失败。请确认服务仍在运行，并从 /demo 同源页面调用。");
+          }
+          if (!response.ok) throw await responseError(response);
+          const contentType = response.headers.get("content-type") || "";
+          if (!contentType.includes("audio/")) {
+            throw new Error(`服务返回了非音频响应：${contentType || "未知类型"}`);
+          }
+          const wav = await response.blob();
+          const audioUrl = URL.createObjectURL(wav);
+          audioUrls.add(audioUrl);
+          const item = turnList.querySelector(`[data-index="${index}"]`);
+          const result = item?.querySelector(".turn-result");
+          if (result) {
+            const audio = document.createElement("audio");
+            audio.controls = true;
+            audio.preload = "none";
+            audio.src = audioUrl;
+            audio.setAttribute("aria-label", `第 ${index + 1} 句语音`);
+            result.replaceChildren(audio);
+          }
+          activeRequestId = null;
+          activeController = null;
+          setWorkStatus(`已生成第 ${index + 1} / ${lines.length} 句。`);
+        }
+        if (stopRequested) {
+          setWorkStatus("已停止生成。已完成的句子仍可单独试听。");
+        } else {
+          setWorkStatus(`对话生成完成，共 ${lines.length} 句。点击每句的播放控件试听。`, "ok");
+        }
+      } catch (error) {
+        if (error.name === "AbortError") {
+          setWorkStatus(cancelError
+            ? `已停止等待，但服务端取消未确认：${cancelError}`
+            : "已停止生成。");
+        } else {
+          const currentIndex = lines.findIndex((_, index) =>
+            turnList.querySelector(`[data-index="${index}"] .turn-status`)?.textContent === "正在合成…"
+          );
+          if (currentIndex !== -1) setTurnStatus(currentIndex, error.message, "error");
+          setWorkStatus(error.message || "生成失败，请检查服务状态。", "error");
+        }
+      } finally {
+        activeRequestId = null;
+        activeController = null;
+        updateBusyState(false);
+      }
+    }
+
+    async function stopGeneration() {
+      stopRequested = true;
+      if (!activeRequestId) return;
+      const requestId = activeRequestId;
+      activeController?.abort();
+      try {
+        const response = await fetch(endpoint("/v1/audio/cancel"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ request_id: requestId })
+        });
+        if (!response.ok) throw await responseError(response);
+      } catch (error) {
+        cancelError = error.message;
+        setWorkStatus(`已停止等待，但取消请求未确认：${error.message}`, "error");
+      }
+    }
+
+    async function registerVoice(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      if (!form.reportValidity()) return;
+      const audioFile = document.getElementById("prompt-audio").files[0];
+      if (!audioFile) {
+        setWorkStatus("请选择一段参考音频。", "error");
+        return;
+      }
+      if (audioFile.size > 10 * 1024 * 1024) {
+        setWorkStatus("参考音频超过 10 MB，请选择更小的文件。", "error");
+        return;
+      }
+      const data = new FormData();
+      data.append("prompt_audio", audioFile);
+      data.append("prompt_text", document.getElementById("prompt-text").value.trim());
+      const name = document.getElementById("voice-name").value.trim();
+      const id = document.getElementById("voice-id").value.trim();
+      if (name) data.append("name", name);
+      if (id) data.append("voice_id", id);
+
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      setWorkStatus("正在上传参考音并注册音色…");
+      try {
+        const response = await fetch(endpoint("/v1/voices"), { method: "POST", body: data });
+        if (!response.ok) throw await responseError(response);
+        const result = await response.json();
+        await loadService();
+        if (result.voice?.id) voiceB.value = result.voice.id;
+        renderTurns();
+        form.reset();
+        setWorkStatus(`音色「${result.voice?.name || result.voice?.id}」已注册，可用于角色 A 或 B。`, "ok");
+      } catch (error) {
+        setWorkStatus(error.message || "音色注册失败，请检查服务状态。", "error");
+      } finally {
+        submit.disabled = false;
+      }
+    }
+
+    refreshServiceButton.addEventListener("click", loadService);
+    document.getElementById("add-turn").addEventListener("click", () => {
+      turns.push({ speaker: turns.length % 2 === 0 ? "a" : "b", dialect: "", text: "" });
+      renderTurns(turns.length - 1);
+    });
+    document.getElementById("generate").addEventListener("click", generateConversation);
+    document.getElementById("stop").addEventListener("click", stopGeneration);
+    document.getElementById("register-form").addEventListener("submit", registerVoice);
+    document.getElementById("copy-example").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      try {
+        await navigator.clipboard.writeText(requestExample.textContent);
+        button.textContent = "已复制";
+        setTimeout(() => { button.textContent = "复制示例"; }, 1600);
+      } catch {
+        setWorkStatus("复制失败。请选中代码块内容后手动复制。", "error");
+      }
+    });
+    for (const select of [voiceA, voiceB]) {
+      select.addEventListener("change", updateRequestExample);
+    }
+    apiBase.addEventListener("change", loadService);
+    window.addEventListener("pagehide", () => {
+      for (const url of audioUrls) URL.revokeObjectURL(url);
+    });
+
+    renderTurns();
+    loadService();
+  </script>
+</body>
+</html>
