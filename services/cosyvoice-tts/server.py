@@ -69,6 +69,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import audio_io
 import dialects
+import tts_cache
 import voice_store
 from prompt_check import (
     ADULT_DEMO,
@@ -363,6 +364,7 @@ PROMPT_SECONDS = 0.0
 SYNTHESIZE = None
 # Streaming self-check replaces this with an iterator of PCM chunks.
 STREAM_ITER = None
+TTS_CACHE: tts_cache.TtsCache | None = None
 
 
 def repo_root() -> Path:
@@ -1171,6 +1173,55 @@ def warmup(model, fp16: bool = False, spk_id: str = CHILD_SPK_ID) -> None:
     sys.stderr.write(f"qiling cosyvoice3 warmup {time.monotonic() - started:.2f}s\n")
 
 
+def preset_prompt_revision(preset: voice_store.VoicePreset) -> str:
+    mtime_ns: int | None = None
+    size: int | None = None
+    try:
+        stat = preset.prompt_wav.stat()
+        mtime_ns = stat.st_mtime_ns
+        size = stat.st_size
+    except OSError:
+        pass
+    return tts_cache.prompt_revision(
+        voice_id=preset.id,
+        prompt_text=preset.prompt_text,
+        prompt_seconds=preset.meta.prompt_seconds,
+        sample_rate=preset.meta.sample_rate,
+        prompt_wav_mtime_ns=mtime_ns,
+        prompt_wav_size=size,
+    )
+
+
+def synthesis_cache_key(
+    line: str,
+    preset: voice_store.VoicePreset,
+    dialect: dialects.Dialect | None,
+) -> str:
+    return tts_cache.identity_digest(
+        line=line,
+        voice_id=preset.id,
+        prompt_rev=preset_prompt_revision(preset),
+        dialect_id=None if dialect is None else dialect.id,
+        dialect_instruct=None if dialect is None else dialect.instruct,
+        engine=ENGINE,
+        model=MODEL_NAME,
+        sample_rate=SAMPLE_RATE,
+        precision=PRECISION,
+        utterance_chars=UTTERANCE_CHARS,
+    )
+
+
+def log_cache_access(hit: bool, digest: str) -> None:
+    if TTS_CACHE is None:
+        return
+    hits, misses, rate = TTS_CACHE.stats()
+    label = "hit" if hit else "miss"
+    sys.stderr.write(
+        f"qiling cosyvoice3 cache {label} key={tts_cache.log_key(digest)} "
+        f"hits={hits} misses={misses} rate={rate:.3f}\n"
+    )
+
+
 def log_utterance(
     chars: int,
     chunks: int,
@@ -1195,7 +1246,7 @@ def synthesize(
     voice_id: str,
     dialect_id: str | None = None,
 ) -> tuple[int, bytes, str]:
-    line = " ".join(text.split())
+    line = tts_cache.normalize_line(text)
     if not line:
         return 400, b'{"error":"empty"}', "application/json"
     if len(line) > 400:
@@ -1208,11 +1259,28 @@ def synthesize(
         dialect = resolve_dialect(dialect_id)
         if dialect is None:
             return 404, b'{"error":"dialect_not_found"}', "application/json"
+    cache_key = synthesis_cache_key(line, preset, dialect)
     with GATE.running(request_id) as live:
         if not live:
             return 409, b'{"error":"cancelled"}', "application/json"
+        if TTS_CACHE is not None:
+            cached = TTS_CACHE.get(cache_key)
+            if cached is not None:
+                if not GATE.allowed(request_id):
+                    return 409, b'{"error":"cancelled"}', "application/json"
+                log_cache_access(True, cache_key)
+                return 200, cached, "audio/wav"
+            log_cache_access(False, cache_key)
         if SYNTHESIZE is not None and dialect is None:
-            return SYNTHESIZE(line, voice_id)
+            status, payload, content_type = SYNTHESIZE(line, voice_id)
+            if (
+                TTS_CACHE is not None
+                and status == 200
+                and content_type == "audio/wav"
+                and payload.startswith(b"RIFF")
+            ):
+                TTS_CACHE.put(cache_key, payload)
+            return status, payload, content_type
         started = time.monotonic()
         first = 0.0
         audio = 0.0
@@ -1249,7 +1317,10 @@ def synthesize(
         if not pcm:
             return 500, b'{"error":"empty_audio"}', "application/json"
         log_utterance(len(line), chunks, audio, time.monotonic() - started, first, voice_id, dialect_id)
-        return 200, pcm_to_wav(bytes(pcm), SAMPLE_RATE), "audio/wav"
+        wav = pcm_to_wav(bytes(pcm), SAMPLE_RATE)
+        if TTS_CACHE is not None:
+            TTS_CACHE.put(cache_key, wav)
+        return 200, wav, "audio/wav"
 
 
 def health_payload() -> HealthBody:
@@ -1967,7 +2038,7 @@ def pcm_silence(samples: int, sample_rate: int = 16000) -> bytes:
 
 
 def self_check() -> None:
-    global SYNTHESIZE, MODEL, VOICES, DIALECTS, SAMPLE_RATE, DEVICE, PRECISION, PROMPT_SECONDS
+    global SYNTHESIZE, MODEL, VOICES, DIALECTS, TTS_CACHE, SAMPLE_RATE, DEVICE, PRECISION, PROMPT_SECONDS
 
     @contextlib.contextmanager
     def scratch(prefix: str):
@@ -2102,6 +2173,7 @@ def self_check() -> None:
     audio_io.self_check()
     voice_store.self_check()
     dialects.self_check()
+    tts_cache.self_check()
 
     assert clean_prompt_text("<|endofprompt|>你好。") == "你好。"
     assert clean_prompt_text("  你 好  ") == "你 好"
@@ -2276,6 +2348,7 @@ def self_check() -> None:
     )
     DIALECTS = dialects.DialectStore(voice_home / dialects.DIALECTS_FILE)
     DIALECTS.load()
+    TTS_CACHE = tts_cache.TtsCache(max_entries=32, max_bytes=2 * 1024 * 1024)
 
     seen: list[tuple[str, str]] = []
 
@@ -2284,6 +2357,34 @@ def self_check() -> None:
         return 200, pcm_silence(240, 24000), "audio/wav"
 
     SYNTHESIZE = fake
+    TTS_CACHE.clear()
+    cache_calls = {"n": 0}
+
+    def counting_fake(line: str, voice_id: str) -> tuple[int, bytes, str]:
+        cache_calls["n"] += 1
+        return 200, pcm_silence(480, 24000), "audio/wav"
+
+    saved_fake = SYNTHESIZE
+    SYNTHESIZE = counting_fake
+    assert synthesize("cache-1", "缓存命中测试", voice_store.BUILTIN_ID)[0] == 200
+    assert synthesize("cache-2", "缓存命中测试", voice_store.BUILTIN_ID)[0] == 200
+    assert cache_calls["n"] == 1
+    hits, misses, _rate = TTS_CACHE.stats()
+    assert hits == 1 and misses == 1
+    preset = VOICES.get(voice_store.BUILTIN_ID)
+    assert preset is not None
+    key_same = synthesis_cache_key("另一句。", preset, None)
+    key_new_rev = synthesis_cache_key(
+        "另一句。",
+        voice_store.VoicePreset(
+            meta=replace(preset.meta, prompt_text="换稿"),
+            prompt_wav=preset.prompt_wav,
+        ),
+        None,
+    )
+    assert key_same != key_new_rev
+    SYNTHESIZE = saved_fake
+    TTS_CACHE.clear()
     SAMPLE_RATE = 24000
     DEVICE = "cpu"
     PRECISION = "fp32"
@@ -2394,6 +2495,17 @@ def self_check() -> None:
         assert content_type.startswith("audio/wav")
         assert audio.startswith(b"RIFF") and len(audio) >= 44
         assert seen == [("红方略优。", voice_store.BUILTIN_ID)]
+
+        before_cache_seen = len(seen)
+        status, _, audio_repeat = call(
+            "POST",
+            "/v1/audio/speech",
+            {"input": "红方略优。", "request_id": 101},
+        )
+        assert status == 200, audio_repeat
+        assert len(seen) == before_cache_seen
+        assert audio_repeat == audio
+        stream_hits_before = TTS_CACHE.hits
 
         status, _, _audio = call("POST", "/v1/audio/speech", {"text": "黑方均势。", "request_id": 2})
         assert status == 200
@@ -2601,6 +2713,8 @@ def self_check() -> None:
         assert status == 404 and b"voice_not_found" in data
         assert headers.get("content-length")
         assert len(seen) == seen_before + 1
+        assert TTS_CACHE is not None
+        assert TTS_CACHE.hits == stream_hits_before
 
         status, headers, audio = call_with_headers(
             "POST",
@@ -2843,6 +2957,7 @@ def self_check() -> None:
         MODEL = None
         VOICES = None
         DIALECTS = None
+        TTS_CACHE = None
         server.should_exit = True
         thread.join(timeout=5)
         shutil.rmtree(voice_home, ignore_errors=True)
@@ -2886,7 +3001,7 @@ def main(argv: list[str] | None = None) -> int:
         print(problem, file=sys.stderr)
         return 2
 
-    global MODEL, VOICES, DIALECTS, SAMPLE_RATE, DEVICE, PRECISION, PROMPT_SECONDS, UTTERANCE_CHARS
+    global MODEL, VOICES, DIALECTS, TTS_CACHE, SAMPLE_RATE, DEVICE, PRECISION, PROMPT_SECONDS, UTTERANCE_CHARS
     duration = wav_duration_secs(paths.prompt_wav)
     PROMPT_SECONDS = float(duration or 0)
     UTTERANCE_CHARS = utterance_limit(os.environ)
@@ -2927,6 +3042,7 @@ def main(argv: list[str] | None = None) -> int:
     DIALECTS.load()
     for warning in DIALECTS.warnings:
         print(f"qiling dialect: {warning}", file=sys.stderr)
+    TTS_CACHE = tts_cache.TtsCache()
     assert VOICES is not None
     default_voice = VOICES.default_voice()
     PROMPT_SECONDS = default_voice.meta.prompt_seconds if default_voice is not None else PROMPT_SECONDS

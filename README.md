@@ -195,7 +195,7 @@ curl -H 'Content-Type: application/json' \
 
 宠物说话“卡壳”，大多数不是算力不够，而是首包等待过久，或一句话太长导致延迟变大。当前服务已默认做了这些优化，并在 stderr 中为每一句输出日志：
 
-`voice=… dialect=… chars=… chunks=… first=…ms rtf=…`（无方言时不输出 `dialect=`）
+`voice=… dialect=… chars=… chunks=… first=…ms rtf=…`（无方言时不输出 `dialect=`）。非流式整段 WAV 合成另有进程内 LRU 缓存；stderr 会打 `qiling cosyvoice3 cache hit|miss key=… hits=… misses=… rate=…`（`key` 为摘要，不含原文）。流式 `stream: true` 不走缓存。
 
 优化策略包括：
 
