@@ -3,6 +3,8 @@ dist
 sdk/typescript/dist
 connectors/vscode/lib
 connectors/vscode/*.vsix
+connectors/douyin_live/config.json
+connectors/douyin_live/.venv
 .venv
 src-tauri/target
 src-tauri/gen
