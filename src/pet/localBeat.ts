@@ -20,12 +20,13 @@ const MIN_CONFIDENCE = 0.18
 const TEMPO_PRIOR_CENTER = 118
 const TEMPO_PRIOR_WIDTH = 0.55
 /**
- * 快歌的取向与原型 / `music.rs` 一致：≥140 BPM 时，如果半拍候选
- * （65–105）也足够规整，就按半拍驱动动画，避免灵泡跳得像在抖。
+ * 快歌与 `music.rs` 一致：≥130 BPM 时优先按半拍候选驱动动画；
+ * 半拍候选不够规整也直接折半，避免灵泡按每个快拍摇头。
  */
-const HALF_MIN_BPM = 65
+const FAST_HALF_BPM = 130
+const HALF_MIN_BPM = 60
 const HALF_MAX_BPM = 105
-const HALF_SCORE_RATIO = 0.9
+const HALF_SCORE_RATIO = 0.6
 /** 慢歌只有另一拍也明显存在时才加倍，避免把真正的 60 BPM 翻倍。 */
 const DOUBLE_SCORE_RATIO = 0.92
 /** 只分析前 3 分钟：速度对一首歌足够稳定，也避免长音频把主线程占住。 */
@@ -205,24 +206,28 @@ export function analyseLocalTempo(mono: Float32Array, sampleRate: number): Local
   let lag = refineLag(scores, bestLag)
   let bpm = 60 / (lag * FRAME_SECONDS)
   let confidence = scores[bestLag]
+  let halved = false
 
-  // ≥140 BPM：半拍也规整时按半拍走。
-  if (bpm >= 140) {
+  // ≥130 BPM：优先按半拍候选走；候选不够规整也直接折半。
+  if (bpm >= FAST_HALF_BPM) {
     const halfLag = Math.round(lag * 2)
     const halfBpm = bpm / 2
-    if (
-      halfLag <= maxLag &&
-      halfBpm >= HALF_MIN_BPM &&
-      halfBpm <= HALF_MAX_BPM &&
-      scores[halfLag] >= confidence * HALF_SCORE_RATIO
-    ) {
-      lag = halfLag
+    if (halfBpm >= HALF_MIN_BPM && halfBpm <= HALF_MAX_BPM) {
+      if (
+        halfLag <= maxLag &&
+        scores[halfLag] >= confidence * HALF_SCORE_RATIO
+      ) {
+        lag = halfLag
+        confidence = scores[halfLag]
+      } else {
+        lag = lag * 2
+      }
       bpm = halfBpm
-      confidence = scores[halfLag]
+      halved = true
     }
   }
   // 慢歌：另一拍确实每一拍都有起音才加倍。
-  if (bpm > 0 && bpm <= 70) {
+  if (!halved && bpm > 0 && bpm <= 70) {
     const doubleLag = Math.round(lag / 2)
     const doubleBpm = bpm * 2
     if (

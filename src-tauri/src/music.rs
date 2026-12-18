@@ -66,6 +66,8 @@ const MAX_HISTORY_FRAMES: usize = 400;
 const TEMPO_UPDATE_SECONDS: f64 = 0.5;
 /// 动画可用的速度范围；60 BPM（半拍）原来落在 70 下限之外，是“半拍识别不出来”的直接原因。
 const MIN_BPM: f32 = 40.0;
+/// 达到这个速度就按半拍驱动动画，让快歌的摇摆接近人跟着晃的速度。
+const FAST_HALF_BPM: f32 = 130.0;
 const MAX_BPM: f32 = 200.0;
 /// 音乐/语音门限：进入/退出分开，避免在边界抖动。
 /// 真实系统回环的起步段常只有 0.2–0.35 的节奏证据（前奏、弱拍、房间声），
@@ -987,17 +989,20 @@ impl MusicAnalyser {
                 .then_with(|| left.confidence.total_cmp(&right.confidence))
         })?;
 
-        // 半拍/双拍是节奏周期检测的固有歧义。这里沿用原型 `recommendTempoMode` 的
-        // 取向：≥140 BPM 时若半拍候选（65–105）确实有稳定起音，就采用半拍；
+        // 半拍/双拍是节奏周期检测的固有歧义。快歌按人跟着晃的感觉取半拍：
+        // ≥130 BPM 时优先采用半拍候选（65–105），候选不够稳也直接把速度折半，
+        // 避免灵泡按每个快拍摇头；120 BPM 左右的歌保持原速。
         // 慢速时只有另半拍真的每一拍都有起音才加倍，避免把真正的 60 BPM 翻成 120。
         let half_target = best.bpm * 0.5;
-        if best.bpm >= 140.0 && (65.0..=105.0).contains(&half_target) {
+        if best.bpm >= FAST_HALF_BPM && (60.0..=105.0).contains(&half_target) {
             if let Some(half) = candidates.iter().find(|candidate| {
                 (candidate.bpm - half_target).abs() / half_target < 0.04
-                    && candidate.occupancy >= 0.8
-                    && candidate.regularity >= 0.5
+                    && candidate.occupancy >= 0.5
+                    && candidate.regularity >= 0.35
             }) {
                 best = *half;
+            } else {
+                best.bpm = half_target;
             }
         }
         let double_target = best.bpm * 2.0;

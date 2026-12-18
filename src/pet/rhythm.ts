@@ -50,12 +50,22 @@ export function medianBeatInterval(beats: readonly number[]): number {
  * 实际拍速——检测抖动在正负两个方向会互相抵消。若平均落在动画区间之外
  * （例如 detectBeats 给的是八分音符），先做半拍/双拍归一化，再退回分析器 BPM。
  */
+/** 达到这个速度就按半拍驱动动画，与系统声音、曲库兜底估速的取向一致。 */
+const FAST_HALF_BPM = 130
+
+/** 快歌折半；折半后低于 60 的不折，避免慢下来的摇摆反而拖沓。 */
+function halveFastTempo(bpm: number): number {
+  if (bpm < FAST_HALF_BPM) return bpm
+  const half = bpm / 2
+  return half >= 60 && half <= 120 ? half : bpm
+}
+
 export function beatBpm(beats: readonly number[], fallbackBpm: number): number {
   if (beats.length >= 3) {
     const span = beats[beats.length - 1] - beats[0]
     const average = span / (beats.length - 1)
     let fromBeats = average > 0 ? 60 / average : 0
-    if (fromBeats > 200) {
+    if (fromBeats >= FAST_HALF_BPM) {
       const half = fromBeats / 2
       if (half >= 60 && half <= 120) fromBeats = half
     } else if (fromBeats > 0 && fromBeats < 40) {
@@ -67,7 +77,7 @@ export function beatBpm(beats: readonly number[], fallbackBpm: number): number {
     }
   }
   if (fallbackBpm >= 40 && fallbackBpm <= 200) {
-    return Math.round(fallbackBpm * 10) / 10
+    return Math.round(halveFastTempo(fallbackBpm) * 10) / 10
   }
   return 0
 }
