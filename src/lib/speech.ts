@@ -94,7 +94,7 @@ export interface VoiceRoute {
 }
 
 const SYSTEM_DETAIL = '使用 Windows 系统语音。'
-const FALLBACK_DETAIL = '语音合成这次没成功，先改用系统语音。重新启动器灵后会再尝试所选引擎。'
+const FALLBACK_DETAIL = '这一句没合成成功，先用了系统语音。下一句会再试所选的声音。'
 
 type BoundaryEvent = { charIndex?: number; charLength?: number }
 
@@ -511,18 +511,15 @@ export function stopVoiceTest(): void {
 }
 
 export function noteVoiceFallback(): void {
-  const settings = loadQiLingSettings()
   console.warn(FALLBACK_DETAIL)
-  routeMemo = {
-    engine: 'system',
-    detail: FALLBACK_DETAIL,
-    preference: settings.voiceEngine,
-    edgeVoice: settings.edgeVoice,
-  }
+  // Do not pin the route. The preview is another window, so a latch kept the pet on the system voice.
   if (typeof window === 'undefined') return
   window.dispatchEvent(new CustomEvent('qiling-voice-fallback'))
   void import('@tauri-apps/api/event')
-    .then(({ emit }) => emit('qiling-voice-route', { engine: 'system', detail: FALLBACK_DETAIL }))
+    .then(({ emit }) => {
+      if (typeof window === 'undefined') return
+      return emit('qiling-voice-route', { engine: 'system', detail: FALLBACK_DETAIL })
+    })
     .catch((error: unknown) => console.warn('无法通知语音回退状态', String(error)))
 }
 
@@ -545,7 +542,13 @@ async function cancelEdgeVoice(requestId: string | null): Promise<void> {
 export async function loadVoiceRoute(): Promise<VoiceRoute> {
   const settings = loadQiLingSettings()
   const { voiceEngine: preference, edgeVoice } = settings
-  if (routeMemo?.preference === preference && routeMemo.edgeVoice === edgeVoice) return routeMemo
+  if (
+    routeMemo?.preference === preference &&
+    routeMemo.edgeVoice === edgeVoice &&
+    (routeMemo.engine !== 'system' || preference === 'system')
+  ) {
+    return routeMemo
+  }
   if (!inTauri()) {
     routeMemo = { engine: 'system', detail: SYSTEM_DETAIL, preference, edgeVoice }
     return routeMemo
@@ -626,9 +629,10 @@ const DUCK_RAMP_SECONDS = 0.04
 const DUCK_HOLD_MS = 1_200
 let duckTimer = 0
 
-function audioContextFor(sampleRate: number): AudioContext {
+function audioContextFor(): AudioContext {
   if (!sharedAudio || sharedAudio.state === 'closed') {
-    sharedAudio = new AudioContext({ sampleRate })
+    // Device rate, same as the settings preview. PCM chunks still carry their own rate.
+    sharedAudio = new AudioContext()
     voiceGain = null
   }
   if (sharedAudio.state === 'suspended') void sharedAudio.resume().catch(() => {})
@@ -747,7 +751,7 @@ function startPcmStream(line: string, mine: number): {
     if (floats.length === 0 || !(chunk.sampleRate > 0)) return
     try {
       if (!ctx) {
-        ctx = audioContextFor(chunk.sampleRate)
+        ctx = audioContextFor()
         cursor = ctx.currentTime
         origin = cursor
       }
@@ -913,7 +917,7 @@ async function tryEdgeVoice(line: string, mine: number): Promise<LocalSpeakResul
       voice: loadQiLingSettings().edgeVoice,
     })
     if (mine !== token) return 'cancelled'
-    const context = audioContextFor(24_000)
+    const context = audioContextFor()
     const buffer = await context.decodeAudioData(decodeBase64(audioBase64))
     if (mine !== token) return 'cancelled'
     const result = await playDecodedAudio(line, mine, context, buffer)
