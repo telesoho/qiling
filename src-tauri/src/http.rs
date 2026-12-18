@@ -15,9 +15,12 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use crate::spirit::{handle_websocket, PairingManager, ProtocolEventEmitter};
 
 pub const DEFAULT_PORT: u16 = 8766;
-const ALLOWED_ORIGINS: [&str; 5] = [
+const ALLOWED_ORIGINS: [&str; 7] = [
     "http://localhost:1420",
     "http://localhost:1421",
+    // 识局 Vite 开发服（见 siju/vite.config.ts）
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
     "http://tauri.localhost",
     "https://tauri.localhost",
     "tauri://localhost",
@@ -101,6 +104,112 @@ pub fn listen_addr() -> String {
     format!("127.0.0.1:{port}")
 }
 
+/// Read `.env` files into this process before any worker starts.
+/// An existing process variable wins. Within and across files, the first
+/// assignment wins.
+///
+/// ponytail: no interpolation and no multiline values. Switch to a dotenv
+/// crate if a value needs either.
+pub fn load_runtime_env() {
+    let mut seen = std::collections::HashSet::new();
+    for path in env_file_candidates() {
+        let Ok(canon) = path.canonicalize() else {
+            continue;
+        };
+        if !seen.insert(canon) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        load_env_text(&text);
+        eprintln!("器灵读了环境变量文件 {}", path.display());
+    }
+}
+
+fn env_file_candidates() -> Vec<std::path::PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        paths.push(cwd.join(".env"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join(".env"));
+        }
+    }
+    paths.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.env"));
+    paths
+}
+
+fn load_env_text(text: &str) {
+    for (key, value) in parse_env(text) {
+        if std::env::var_os(&key).is_none() {
+            std::env::set_var(key, value);
+        }
+    }
+}
+
+fn parse_env(text: &str) -> Vec<(String, String)> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut pairs = Vec::new();
+    for raw in text.lines() {
+        let Some((key, value)) = parse_env_line(raw) else {
+            continue;
+        };
+        if pairs.iter().any(|(seen, _)| seen == &key) {
+            continue;
+        }
+        pairs.push((key, value));
+    }
+    pairs
+}
+
+fn parse_env_line(raw: &str) -> Option<(String, String)> {
+    let line = raw.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
+    let (key, value) = line.split_once('=')?;
+    let key = key.trim();
+    if !is_env_key(key) {
+        return None;
+    }
+    let value = unquote(strip_inline_comment(value.trim()));
+    Some((key.to_string(), value))
+}
+
+fn is_env_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(ch) if ch.is_ascii_alphabetic() || ch == '_' => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn strip_inline_comment(value: &str) -> &str {
+    if value.starts_with('"') || value.starts_with('\'') {
+        return value;
+    }
+    match value.find(" #") {
+        Some(index) => value[..index].trim_end(),
+        None => value,
+    }
+}
+
+fn unquote(value: &str) -> String {
+    let mut chars = value.chars();
+    let Some(open) = chars.next() else {
+        return String::new();
+    };
+    if (open == '"' || open == '\'') && value.ends_with(open) && value.chars().count() >= 2 {
+        let open_len = open.len_utf8();
+        return value[open_len..value.len() - open_len].to_string();
+    }
+    value.to_string()
+}
+
 #[derive(Clone)]
 struct HttpState {
     app: AppHandle,
@@ -145,15 +254,8 @@ pub fn serve(
 }
 
 fn router(state: HttpState) -> Router {
-    let origins = ALLOWED_ORIGINS
-        .iter()
-        .map(|origin| HeaderValue::from_static(origin))
-        .chain(local_origins().into_iter().map(|origin| {
-            HeaderValue::from_bytes(origin.as_bytes())
-                .expect("loopback origins are valid HTTP header values")
-        }));
     let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::list(origins))
+        .allow_origin(AllowOrigin::list(allowed_origin_headers()))
         .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
         .allow_headers([header::CONTENT_TYPE]);
 
@@ -269,10 +371,41 @@ async fn connect(
 }
 
 fn allowed_origin(origin: &str) -> bool {
-    if ALLOWED_ORIGINS.contains(&origin) {
-        return true;
+    origin_allowed(origin, &extra_origins())
+}
+
+fn origin_allowed(origin: &str, extra: &[String]) -> bool {
+    ALLOWED_ORIGINS.contains(&origin)
+        || extra.iter().any(|allowed| allowed == origin)
+        || local_origins().iter().any(|allowed| allowed == origin)
+}
+
+fn extra_origins() -> Vec<String> {
+    std::env::var("QILING_ALLOWED_ORIGINS")
+        .ok()
+        .map(|raw| parse_origin_list(&raw))
+        .unwrap_or_default()
+}
+
+fn parse_origin_list(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn allowed_origin_headers() -> Vec<HeaderValue> {
+    let mut headers: Vec<HeaderValue> = ALLOWED_ORIGINS
+        .into_iter()
+        .map(HeaderValue::from_static)
+        .collect();
+    for origin in local_origins().into_iter().chain(extra_origins()) {
+        if let Ok(value) = HeaderValue::try_from(origin.as_str()) {
+            headers.push(value);
+        }
     }
-    local_origins().iter().any(|allowed| allowed == origin)
+    headers
 }
 
 fn local_origins() -> [String; 2] {
@@ -335,13 +468,15 @@ async fn favicon() -> Response {
 #[cfg(test)]
 mod tests {
     use super::{
-        allowed_origin, asset, content_type_is_json, listen_addr, parse_say, request_origin_allowed,
+        allowed_origin, asset, content_type_is_json, listen_addr, origin_allowed, parse_env,
+        parse_origin_list, parse_say, request_origin_allowed,
     };
     use axum::http::{header, HeaderMap, HeaderValue};
 
     #[test]
     fn cors_and_websocket_origin_allow_only_known_apps() {
         assert!(allowed_origin("http://localhost:1420"));
+        assert!(allowed_origin("http://localhost:5173"));
         assert!(allowed_origin("http://tauri.localhost"));
         let port = listen_addr().rsplit_once(':').unwrap().1.to_string();
         assert!(allowed_origin(&format!("http://127.0.0.1:{port}")));
@@ -422,5 +557,33 @@ mod tests {
         assert!(
             parse_say(r#"{"source":"siju","phase":"idle","text":"","mood":"neutral"}"#).is_ok()
         );
+    }
+
+    #[test]
+    fn parse_env_keeps_the_first_assignment() {
+        let pairs = parse_env(
+            "\u{feff}# note\n\nQILING_PORT=9001 # dev\nexport QILING_ALLOWED_ORIGINS=\"http://localhost:9, http://127.0.0.1:9\"\nQILING_PORT=1\n=bad\nnot a line\n",
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                ("QILING_PORT".to_string(), "9001".to_string()),
+                (
+                    "QILING_ALLOWED_ORIGINS".to_string(),
+                    "http://localhost:9, http://127.0.0.1:9".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn extra_origins_append_without_replacing_the_builtin_list() {
+        let extra = parse_origin_list(" http://localhost:3000, ,https://example.com ");
+        assert!(origin_allowed("http://localhost:3000", &extra));
+        assert!(origin_allowed("http://localhost:1420", &extra));
+        assert!(origin_allowed("https://example.com", &extra));
+        assert!(!origin_allowed("http://localhost:9999", &extra));
+        let star = parse_origin_list("*");
+        assert!(!origin_allowed("https://evil.example", &star));
     }
 }
