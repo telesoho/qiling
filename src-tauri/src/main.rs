@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod breeze;
 mod cosyvoice;
 mod edge_tts;
 mod http;
@@ -62,6 +63,7 @@ impl MusicVoiceRequests {
 pub struct AppState {
     pet_placed: AtomicBool,
     voice: Arc<cosyvoice::VoiceHost>,
+    breeze_voice: Arc<breeze::VoiceHost>,
     edge_voice: Arc<edge_tts::EdgeVoiceHost>,
     voice_assistant: Arc<voice_assistant::VoiceAssistantHost>,
     local_llm: Arc<local_llm::LocalLlm>,
@@ -490,9 +492,19 @@ fn create_bubble<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+fn local_voice_engine(engine: Option<String>) -> &'static str {
+    match engine.as_deref() {
+        Some("breeze") => "breeze",
+        _ => "cosyvoice",
+    }
+}
+
 #[tauri::command]
-fn qiling_voice_status(state: State<AppState>) -> voice::VoiceReport {
-    state.voice.status()
+fn qiling_voice_status(state: State<AppState>, engine: Option<String>) -> voice::VoiceReport {
+    match local_voice_engine(engine) {
+        "breeze" => state.breeze_voice.status(),
+        _ => state.voice.status(),
+    }
 }
 
 #[tauri::command]
@@ -525,16 +537,32 @@ async fn qiling_voice_synthesize(
     state: State<'_, AppState>,
     text: String,
     on_chunk: tauri::ipc::Channel<cosyvoice::VoiceChunk>,
+    engine: Option<String>,
 ) -> Result<u32, String> {
-    let voice = Arc::clone(&state.voice);
-    tauri::async_runtime::spawn_blocking(move || voice.synthesize(&text, on_chunk))
-        .await
-        .map_err(|err| format!("failed:{err}"))?
+    match local_voice_engine(engine) {
+        "breeze" => {
+            let voice = Arc::clone(&state.breeze_voice);
+            tauri::async_runtime::spawn_blocking(move || {
+                voice.synthesize(&text, on_chunk)
+            })
+            .await
+            .map_err(|err| format!("failed:{err}"))?
+        }
+        _ => {
+            let voice = Arc::clone(&state.voice);
+            tauri::async_runtime::spawn_blocking(move || voice.synthesize(&text, on_chunk))
+                .await
+                .map_err(|err| format!("failed:{err}"))?
+        }
+    }
 }
 
 #[tauri::command]
-fn qiling_voice_cancel(state: State<AppState>) {
-    state.voice.cancel();
+fn qiling_voice_cancel(state: State<AppState>, engine: Option<String>) {
+    match local_voice_engine(engine) {
+        "breeze" => state.breeze_voice.cancel(),
+        _ => state.voice.cancel(),
+    }
 }
 
 #[tauri::command]
@@ -1201,6 +1229,7 @@ fn main() {
             app.manage(AppState {
                 pet_placed: AtomicBool::new(true),
                 voice: Arc::new(cosyvoice::VoiceHost::new()),
+                breeze_voice: Arc::new(breeze::VoiceHost::new()),
                 edge_voice: Arc::new(edge_tts::EdgeVoiceHost::new()),
                 voice_assistant: Arc::new(voice_assistant::VoiceAssistantHost::new(
                     voice_script,
@@ -1332,6 +1361,7 @@ fn main() {
         if let tauri::RunEvent::Exit = event {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.voice.shutdown();
+                state.breeze_voice.shutdown();
                 state.voice_assistant.shutdown();
                 state.local_llm.cancel();
                 state.music.shutdown();

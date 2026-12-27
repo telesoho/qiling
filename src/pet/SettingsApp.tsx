@@ -667,7 +667,9 @@ export default function SettingsApp(): JSX.Element {
           ? '试听已用 Edge 在线语音播放。'
           : engine === 'cosyvoice'
             ? '试听已用本机 CosyVoice 播放。'
-            : engine === 'system'
+            : engine === 'breeze'
+              ? '试听已用本机 Breeze TTS 播放。'
+              : engine === 'system'
               ? '试听已改用 Windows 系统语音播放。'
               : '暂时没法播放试听，请检查播报声音设置。',
       )
@@ -1058,6 +1060,7 @@ export default function SettingsApp(): JSX.Element {
             <option value="auto">自动：优先 Edge 在线语音；不可用时用系统语音</option>
             <option value="edge">Edge 在线语音</option>
             <option value="cosyvoice">本机 CosyVoice</option>
+            <option value="breeze">本机 Breeze TTS</option>
             <option value="system">Windows 系统语音</option>
           </select>
           <button type="button" onClick={playVoiceTest}>

@@ -6,7 +6,7 @@ import {
 
 const STORAGE_KEY = 'qiling.settings'
 
-export type VoiceEnginePreference = 'auto' | 'edge' | 'cosyvoice' | 'system'
+export type VoiceEnginePreference = 'auto' | 'edge' | 'cosyvoice' | 'breeze' | 'system'
 
 export interface PetSettings {
   voice: boolean
@@ -37,7 +37,7 @@ export function isValidWakeWord(wakeWord: string): boolean {
 }
 
 export function isVoiceEnginePreference(value: unknown): value is VoiceEnginePreference {
-  return value === 'auto' || value === 'edge' || value === 'cosyvoice' || value === 'system'
+  return value === 'auto' || value === 'edge' || value === 'cosyvoice' || value === 'breeze' || value === 'system'
 }
 
 export function isValidEdgeVoice(value: unknown): value is string {

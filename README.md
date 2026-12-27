@@ -91,8 +91,11 @@ npm run bake:anim
 - Edge
 - Windows 系统语音
 - 本机 CosyVoice
+- 本机 Breeze TTS（[Breeze-TTS-2.cpp](https://github.com/HoppouAI/Breeze-TTS-2.cpp)）
 
 CosyVoice 的权重目录优先查找 `com.qiling.pet`，如果不存在，则回退到已安装的 `com.siju.app/cosyvoice`；环境变量优先使用 `QILING_COSYVOICE_*`，未设置时再尝试 `SIJU_COSYVOICE_*`。
+
+Breeze 运行时与 GGUF 权重安装在 `%APPDATA%\com.qiling.pet\breeze\`；适配层 FastAPI 的虚拟环境在 `%APPDATA%\com.qiling.pet\breeze\.venv\`（与 CosyVoice 的 `%APPDATA%\com.qiling.pet\cosyvoice\CosyVoice\.venv\` 分开）。适配层默认 `http://127.0.0.1:8767`（`/docs`），上游 `breeze-server` 默认 `8768`。器灵用 `QILING_BREEZE_URL` 连接适配层。权重受 [BreezeBlue 研究与非商用许可](https://huggingface.co/BreezeBlue/Breeze-TTS-2) 约束；运行时源码为 Apache 2.0。
 
 ### Edge TTS
 
@@ -108,6 +111,7 @@ CosyVoice 的权重目录优先查找 `com.qiling.pet`，如果不存在，则�
 如果你想完全离线播报，请选：
 
 - “本机 CosyVoice”
+- “本机 Breeze TTS”
 - “Windows 系统语音”
 
 设置页会明确显示联网行为。
@@ -116,6 +120,17 @@ CosyVoice 的权重目录优先查找 `com.qiling.pet`，如果不存在，则�
 python scripts/setup_cosyvoice.py
 python scripts/start_cosyvoice.py
 ```
+
+```bash
+python scripts/setup_breeze.py
+python scripts/start_breeze.py
+```
+
+若 `setup_breeze.py` 从 GitHub 拉运行时出现 `ConnectionResetError`，脚本会自动重试并续传（缓存于 `breeze\downloads\`）。仍失败时可手动下载 [Breeze-TTS-2.cpp v0.1.7 Windows zip](https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/download/v0.1.7/breeze-tts-2-v0.1.7-windows-x64-vulkan.zip)，再设环境变量 `QILING_BREEZE_RUNTIME_ARCHIVE` 指向该文件后重跑安装；或用 `QILING_BREEZE_RUNTIME_URL` 指向可访问的镜像 URL。
+
+q8_0 权重默认从 [hf-mirror](https://hf-mirror.com/) 下载（`HF_ENDPOINT` / `QILING_HF_ENDPOINT` 可改回 `https://huggingface.co` 或任意镜像根 URL；也可用 `QILING_BREEZE_GGUF_URL` 指定完整下载链接）。断点续传写在 `breeze\models\` 旁的 `.part` 文件。
+
+Breeze 适配层对外契约与 CosyVoice 服务相同（`GET /health`、`POST /v1/audio/speech`、流式 PCM 帧、`POST /v1/audio/cancel`、音色管理）。第三方客户端可连 `8767` 使用同一套 API；方言 `dialect` 字段在 Breeze 路径上会被忽略。
 
 ## 5. 多角色音色
 

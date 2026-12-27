@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultPetSettings, saveQiLingSettings } from './settings'
-import { BARGE_DUCK_GAIN, captionAt, duckQiLing, fallbackToSystem, loadVoiceRoute, noteVoiceFallback, pickChineseVoice, planUtterance, restoreQiLing, schedulePcmChunk, startVoiceTest, streamSpeakResult, VOICE_TEST_LINE, voiceEngineFor, voiceEngineLabel } from './speech'
+import { BARGE_DUCK_GAIN, captionAt, duckQiLing, fallbackToSystem, isLocalNeuralEngine, loadVoiceRoute, noteVoiceFallback, pickChineseVoice, planUtterance, restoreQiLing, schedulePcmChunk, startVoiceTest, streamSpeakResult, VOICE_TEST_LINE, voiceEngineFor, voiceEngineLabel } from './speech'
 
 describe('器灵语音', () => {
   afterEach(() => {
@@ -42,11 +42,16 @@ describe('器灵语音', () => {
     expect(voiceEngineFor({ ready: true })).toBe('edge')
     expect(voiceEngineFor(null, 'edge')).toBe('edge')
     expect(voiceEngineFor(null, 'cosyvoice')).toBe('cosyvoice')
+    expect(voiceEngineFor(null, 'breeze')).toBe('breeze')
     expect(voiceEngineFor({ ready: true }, 'system')).toBe('system')
     expect(voiceEngineLabel('edge')).toBe('Edge在线语音')
     expect(voiceEngineLabel('cosyvoice')).toBe('本地神经音')
+    expect(voiceEngineLabel('breeze')).toBe('本地神经音')
     expect(fallbackToSystem('failed')).toBe(true)
     expect(fallbackToSystem('cancelled')).toBe(false)
+    expect(isLocalNeuralEngine('cosyvoice')).toBe(true)
+    expect(isLocalNeuralEngine('breeze')).toBe(true)
+    expect(isLocalNeuralEngine('edge')).toBe(false)
   })
 
   it('reveals caption text in step with playback', () => {

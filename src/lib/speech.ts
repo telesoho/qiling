@@ -40,15 +40,24 @@ export function planUtterance(input: {
 export function voiceEngineFor(
   _status: { ready?: boolean } | null | undefined,
   preference: VoiceEnginePreference = 'auto',
-): 'edge' | 'cosyvoice' | 'system' {
+): 'edge' | 'cosyvoice' | 'breeze' | 'system' {
   if (preference === 'system') return 'system'
   if (preference === 'cosyvoice') return 'cosyvoice'
+  if (preference === 'breeze') return 'breeze'
   return 'edge'
 }
 
-export function voiceEngineLabel(engine: 'edge' | 'cosyvoice' | 'system'): 'Edge在线语音' | '本地神经音' | '系统音' {
+export type LocalNeuralEngine = 'cosyvoice' | 'breeze'
+
+export function isLocalNeuralEngine(engine: string): engine is LocalNeuralEngine {
+  return engine === 'cosyvoice' || engine === 'breeze'
+}
+
+export function voiceEngineLabel(
+  engine: 'edge' | 'cosyvoice' | 'breeze' | 'system',
+): 'Edge在线语音' | '本地神经音' | '系统音' {
   if (engine === 'edge') return 'Edge在线语音'
-  return engine === 'cosyvoice' ? '本地神经音' : '系统音'
+  return engine === 'cosyvoice' || engine === 'breeze' ? '本地神经音' : '系统音'
 }
 
 /** A cancelled local utterance must not continue on the system voice. */
@@ -87,7 +96,7 @@ export function streamSpeakResult(input: {
 }
 
 export interface VoiceRoute {
-  engine: 'edge' | 'cosyvoice' | 'system'
+  engine: 'edge' | 'cosyvoice' | 'breeze' | 'system'
   detail: string
   preference: VoiceEnginePreference
   edgeVoice: string
@@ -248,7 +257,7 @@ function classifyLocalError(error: unknown): 'cancelled' | 'unavailable' | 'fail
   return 'failed'
 }
 
-export type VoiceTestEngine = 'edge' | 'cosyvoice' | 'system' | 'unavailable'
+export type VoiceTestEngine = 'edge' | 'cosyvoice' | 'breeze' | 'system' | 'unavailable'
 
 export const VOICE_TEST_LINE = '你好，现在听到的是播报声音试听。'
 
@@ -389,7 +398,7 @@ export function startVoiceTest(text: string = VOICE_TEST_LINE): VoiceTestPlaybac
         }
       }
 
-      if (route.engine === 'cosyvoice' && context) {
+      if (isLocalNeuralEngine(route.engine) && context) {
         const audio = context
         const { Channel, invoke } = await import('@tauri-apps/api/core')
         if (cancelled) return
@@ -436,7 +445,11 @@ export function startVoiceTest(text: string = VOICE_TEST_LINE): VoiceTestPlaybac
         }
         let frames = 0
         try {
-          frames = await invoke<number>('qiling_voice_synthesize', { text: line, onChunk })
+          frames = await invoke<number>('qiling_voice_synthesize', {
+            text: line,
+            onChunk,
+            engine: route.engine,
+          })
         } catch {
           // No local voice: fall back to the system voice below.
         }
@@ -453,7 +466,7 @@ export function startVoiceTest(text: string = VOICE_TEST_LINE): VoiceTestPlaybac
           const wait = Math.max(0, (lastEnd - audio.currentTime) * 1000) + 150
           await new Promise((resolve) => window.setTimeout(resolve, wait))
           if (cancelled) return
-          settle('cosyvoice')
+          settle(route.engine)
           return
         }
         abandoned = true
@@ -523,11 +536,12 @@ export function noteVoiceFallback(): void {
     .catch((error: unknown) => console.warn('无法通知语音回退状态', String(error)))
 }
 
-async function cancelCosyVoice(): Promise<void> {
+async function cancelLocalVoice(engine?: LocalNeuralEngine): Promise<void> {
   if (!inTauri()) return
   try {
     const { invoke } = await import('@tauri-apps/api/core')
-    await invoke('qiling_voice_cancel')
+    const targets: LocalNeuralEngine[] = engine ? [engine] : ['cosyvoice', 'breeze']
+    await Promise.all(targets.map((item) => invoke('qiling_voice_cancel', { engine: item })))
   } catch {
     // The local service is optional. Missing it is the system-voice path.
   }
@@ -561,6 +575,15 @@ export async function loadVoiceRoute(): Promise<VoiceRoute> {
     routeMemo = {
       engine: 'cosyvoice',
       detail: '优先使用本机 CosyVoice。',
+      preference,
+      edgeVoice,
+    }
+    return routeMemo
+  }
+  if (preference === 'breeze') {
+    routeMemo = {
+      engine: 'breeze',
+      detail: '优先使用本机 Breeze-TTS-2。',
       preference,
       edgeVoice,
     }
@@ -862,11 +885,11 @@ function playDecodedAudio(
   })
 }
 
-async function tryCosyVoice(line: string, mine: number): Promise<LocalSpeakResult> {
+async function tryLocalNeuralVoice(line: string, mine: number): Promise<LocalSpeakResult> {
   const route = await loadVoiceRoute()
   if (mine !== token) return 'cancelled'
-  if (route.engine !== 'cosyvoice') return 'unavailable'
-  await cancelCosyVoice()
+  if (!isLocalNeuralEngine(route.engine)) return 'unavailable'
+  await cancelLocalVoice(route.engine)
   if (mine !== token) return 'cancelled'
   const playback = startPcmStream(line, mine)
   streamStop = () => playback.stop()
@@ -874,7 +897,11 @@ async function tryCosyVoice(line: string, mine: number): Promise<LocalSpeakResul
     const { Channel, invoke } = await import('@tauri-apps/api/core')
     const onChunk = new Channel<PcmChunk>()
     onChunk.onmessage = (chunk) => playback.push(chunk)
-    const frames = await invoke<number>('qiling_voice_synthesize', { text: line, onChunk })
+    const frames = await invoke<number>('qiling_voice_synthesize', {
+      text: line,
+      onChunk,
+      engine: route.engine,
+    })
     if (mine !== token) return 'cancelled'
     if (frames > 0 && !playback.started) {
       // The command reply can overtake the channel messages. Without this wait the
@@ -1045,7 +1072,7 @@ async function runSpeak(line: string, mine: number): Promise<void> {
   }
   const local = route.engine === 'edge'
     ? await tryEdgeVoice(line, mine)
-    : await tryCosyVoice(line, mine)
+    : await tryLocalNeuralVoice(line, mine)
   if (mine !== token) return
   if (!fallbackToSystem(local)) return
   speakSystem(line, mine)
@@ -1077,7 +1104,7 @@ export function speakQiLing(text: string): void {
     } catch {
       // ignore engines that throw on cancel
     }
-    void cancelCosyVoice()
+    void cancelLocalVoice()
     if (activeEdgeRequestId) {
       void cancelEdgeVoice(activeEdgeRequestId).catch((error: unknown) => {
         console.warn('无法取消 Edge TTS 播报', String(error))
@@ -1105,7 +1132,7 @@ export function stopQiLing(): void {
   } catch {
     // ignore
   }
-  void cancelCosyVoice()
+  void cancelLocalVoice()
   if (activeEdgeRequestId) {
     void cancelEdgeVoice(activeEdgeRequestId).catch((error: unknown) => {
       console.warn('无法取消 Edge TTS 播报', String(error))

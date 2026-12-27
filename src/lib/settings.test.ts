@@ -40,6 +40,12 @@ describe('wake word settings', () => {
     expect(loadQiLingSettings().voiceEngine).toBe('system')
   })
 
+  it('persists breeze as a speech engine', () => {
+    saveQiLingSettings({ ...defaultPetSettings, voiceEngine: 'breeze' })
+
+    expect(loadQiLingSettings().voiceEngine).toBe('breeze')
+  })
+
   it('persists the selected Edge voice and defaults older settings', () => {
     saveQiLingSettings({ ...defaultPetSettings, edgeVoice: 'zh-CN-YunxiNeural' })
     expect(loadQiLingSettings().edgeVoice).toBe('zh-CN-YunxiNeural')

@@ -2,9 +2,12 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 pub const ENGINE_ID: &str = "cosyvoice3-0.5b";
+pub const BREEZE_ENGINE_ID: &str = "breeze-tts-2";
 pub const CHILD_VOICE: &str = "child-girl-zero-shot";
 pub const DEFAULT_SERVICE_URL: &str = "http://127.0.0.1:8765";
+pub const DEFAULT_BREEZE_URL: &str = "http://127.0.0.1:8767";
 pub const READY_DETAIL: &str = "CosyVoice 3 0.5B 本机零样本多角色语音";
+pub const BREEZE_READY_DETAIL: &str = "Breeze-TTS-2 本机神经语音";
 /// CosyVoice3 requires this control prefix. It does not choose the speaker.
 #[cfg(test)]
 pub const PROMPT_PREFIX: &str = "You are a helpful assistant.<|endofprompt|>";
@@ -93,17 +96,35 @@ pub fn configured_service_url() -> Result<String, String> {
     service_url(raw.as_deref())
 }
 
+pub fn configured_breeze_url() -> Result<String, String> {
+    let raw = std::env::var("QILING_BREEZE_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    if raw.is_some() {
+        return service_url(raw.as_deref());
+    }
+    Ok(DEFAULT_BREEZE_URL.to_string())
+}
+
 /// Health is the only readiness signal. A process that merely has weights on disk is not ready.
 ///
 /// An older service reports only `voice`, always the builtin child voice. A
 /// multi-voice service reports `voice` as the current default plus
 /// `defaultVoice`; the two must agree. Any registered preset may be the default.
 pub fn health_ready(body: &str) -> bool {
+    health_ready_engine(body, ENGINE_ID)
+}
+
+pub fn health_ready_breeze(body: &str) -> bool {
+    health_ready_engine(body, BREEZE_ENGINE_ID)
+}
+
+fn health_ready_engine(body: &str, engine_id: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(body) else {
         return false;
     };
     if value.get("ok").and_then(Value::as_bool) != Some(true)
-        || value.get("engine").and_then(Value::as_str) != Some(ENGINE_ID)
+        || value.get("engine").and_then(Value::as_str) != Some(engine_id)
     {
         return false;
     }
@@ -471,6 +492,8 @@ mod tests {
     fn health_and_speech_body_do_not_carry_a_reference_clip() {
         let ready = r#"{"ok":true,"engine":"cosyvoice3-0.5b","model":"Fun-CosyVoice3-0.5B-2512","voice":"child-girl-zero-shot","sampleRate":24000}"#;
         assert!(health_ready(ready));
+        let breeze_ready = r#"{"ok":true,"engine":"breeze-tts-2","voice":"child-girl-zero-shot","defaultVoice":"child-girl-zero-shot","voiceCount":1,"sampleRate":24000}"#;
+        assert!(health_ready_breeze(breeze_ready));
         // A multi-voice service reports the current default in both fields;
         // any registered preset may be that default.
         let ready_multi = r#"{"ok":true,"engine":"cosyvoice3-0.5b","model":"Fun-CosyVoice3-0.5B-2512","voice":"pet-a","defaultVoice":"pet-a","voiceCount":3,"sampleRate":24000}"#;
