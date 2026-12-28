@@ -61,6 +61,7 @@ pub enum MusicIntent {
     Stop,
     RepeatOne,
     RepeatAll,
+    Shuffle,
 }
 
 impl MusicIntent {
@@ -71,6 +72,7 @@ impl MusicIntent {
             Self::Stop => "stop",
             Self::RepeatOne => "repeat-one",
             Self::RepeatAll => "repeat-all",
+            Self::Shuffle => "shuffle",
         }
     }
 
@@ -81,6 +83,7 @@ impl MusicIntent {
             "stop" => Some(Self::Stop),
             "repeat-one" => Some(Self::RepeatOne),
             "repeat-all" => Some(Self::RepeatAll),
+            "shuffle" => Some(Self::Shuffle),
             _ => None,
         }
     }
@@ -831,6 +834,21 @@ mod tests {
                 "{phrase}"
             );
         }
+        for phrase in [
+            "随机播放",
+            "随机播放音乐",
+            "乱序播放",
+            "随机切歌",
+            "请帮我随机播放",
+            "随机播放吧",
+            "嗯，随机播放。",
+        ] {
+            assert_eq!(
+                match_transcript(&[], phrase),
+                VoiceOutcome::Music(MusicIntent::Shuffle),
+                "{phrase}"
+            );
+        }
     }
 
     #[test]
@@ -846,6 +864,7 @@ mod tests {
             "别停止播放",
             "不要单曲循环",
             "别列表循环",
+            "不要随机播放",
         ] {
             assert_eq!(
                 match_transcript(&[demo(true)], phrase),
@@ -868,6 +887,7 @@ mod tests {
         assert!(is_reserved_example("换一首"));
         assert!(is_reserved_example("单曲循环"));
         assert!(is_reserved_example("列表循环"));
+        assert!(is_reserved_example("随机播放"));
         assert_eq!(
             match_transcript(&[client], "播放音乐"),
             VoiceOutcome::Music(MusicIntent::Play)

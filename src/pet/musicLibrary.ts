@@ -64,6 +64,10 @@ export const MUSIC_ERRORS: Record<string, string> = {
   music_too_long: '音频超过 10 分钟，暂不支持。',
   music_audio_blocked: '系统阻止了音频播放，请重试。',
   music_audio_unsupported: '当前环境不支持播放音频。',
+  music_playlist_none: '请先在曲库窗口选一个播放列表，再播放。',
+  music_playlist_full: '播放列表数量已满。',
+  music_playlist_missing: '这个播放列表已经不在了。',
+  music_playlist_tracks_full: '这个播放列表的歌曲太多了。',
 }
 
 /** 把后端错误码转成中文；未知错误保留原因，便于排查。 */

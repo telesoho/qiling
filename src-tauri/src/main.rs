@@ -8,6 +8,7 @@ mod local_llm;
 mod local_music;
 mod music;
 mod music_library;
+mod music_playlist;
 mod narration;
 mod pet_pack;
 mod spirit;
@@ -78,6 +79,8 @@ pub struct AppState {
     music: Arc<music::MusicSense>,
     /// Local/remote song library used by the library player.
     music_library: Arc<music_library::MusicLibraryStore>,
+    /// Named playlists that reference library track ids.
+    music_playlists: Arc<music_playlist::MusicPlaylistStore>,
     /// Latest built-in music voice request waiting for a page result.
     music_voice: Arc<MusicVoiceRequests>,
 }
@@ -302,14 +305,87 @@ fn qiling_music_library_remove(
     state: State<AppState>,
     id: String,
 ) -> Result<music_library::MusicLibraryView, String> {
-    state.music_library.remove(&id)
+    let view = state.music_library.remove(&id)?;
+    let _ = state.music_playlists.drop_track(&id);
+    Ok(view)
 }
 
 #[tauri::command]
 fn qiling_music_library_clear(
     state: State<AppState>,
 ) -> Result<music_library::MusicLibraryView, String> {
-    state.music_library.clear()
+    let view = state.music_library.clear()?;
+    let _ = state.music_playlists.drop_all_tracks();
+    Ok(view)
+}
+
+#[tauri::command]
+fn qiling_music_playlists_get(state: State<AppState>) -> music_playlist::MusicPlaylistView {
+    state.music_playlists.view()
+}
+
+#[tauri::command]
+fn qiling_music_playlist_create(
+    state: State<AppState>,
+    name: String,
+) -> Result<music_playlist::MusicPlaylistView, String> {
+    state.music_playlists.create(name)
+}
+
+#[tauri::command]
+fn qiling_music_playlist_rename(
+    state: State<AppState>,
+    id: String,
+    name: String,
+) -> Result<music_playlist::MusicPlaylistView, String> {
+    state.music_playlists.rename(&id, name)
+}
+
+#[tauri::command]
+fn qiling_music_playlist_delete(
+    state: State<AppState>,
+    id: String,
+) -> Result<music_playlist::MusicPlaylistView, String> {
+    state.music_playlists.delete(&id)
+}
+
+#[tauri::command]
+fn qiling_music_playlist_set_active(
+    state: State<AppState>,
+    id: Option<String>,
+) -> Result<music_playlist::MusicPlaylistView, String> {
+    state.music_playlists.set_active(id)
+}
+
+#[tauri::command]
+fn qiling_music_playlist_add_tracks(
+    state: State<AppState>,
+    id: String,
+    track_ids: Vec<String>,
+) -> Result<music_playlist::MusicPlaylistView, String> {
+    let library = state.music_library.view();
+    state.music_playlists.add_tracks(&id, track_ids, &|track_id| {
+        library.tracks.iter().any(|track| track.id == track_id)
+    })
+}
+
+#[tauri::command]
+fn qiling_music_playlist_remove_track(
+    state: State<AppState>,
+    id: String,
+    track_id: String,
+) -> Result<music_playlist::MusicPlaylistView, String> {
+    state.music_playlists.remove_track(&id, &track_id)
+}
+
+#[tauri::command]
+fn qiling_music_playlist_reorder(
+    state: State<AppState>,
+    id: String,
+    track_id: String,
+    to_index: usize,
+) -> Result<music_playlist::MusicPlaylistView, String> {
+    state.music_playlists.reorder(&id, &track_id, to_index)
 }
 
 #[tauri::command]
@@ -1203,6 +1279,7 @@ fn main() {
             let protocol_dir = app.path().app_config_dir()?.join("spirit-clients");
             let llm_settings_path = app.path().app_config_dir()?.join("llm-settings.json");
             let music_library_path = app.path().app_config_dir()?.join("music-library.json");
+            let music_playlists_path = app.path().app_config_dir()?.join("music-playlists.json");
             let music_cache_dir = app.path().app_data_dir()?.join("music-cache");
             let voice_data_dir = app.path().app_data_dir()?;
             let packs_root = app.path().app_data_dir()?.join("pet-packs");
@@ -1247,6 +1324,9 @@ fn main() {
                 music_library: Arc::new(music_library::MusicLibraryStore::load(
                     music_library_path,
                     music_cache_dir,
+                )),
+                music_playlists: Arc::new(music_playlist::MusicPlaylistStore::load(
+                    music_playlists_path,
                 )),
                 music_voice: Arc::new(MusicVoiceRequests::default()),
             });
@@ -1323,6 +1403,14 @@ fn main() {
             qiling_music_library_add_remote,
             qiling_music_library_remove,
             qiling_music_library_clear,
+            qiling_music_playlists_get,
+            qiling_music_playlist_create,
+            qiling_music_playlist_rename,
+            qiling_music_playlist_delete,
+            qiling_music_playlist_set_active,
+            qiling_music_playlist_add_tracks,
+            qiling_music_playlist_remove_track,
+            qiling_music_playlist_reorder,
             qiling_music_track_audio,
             qiling_music_cache_clear,
             qiling_voice_status,

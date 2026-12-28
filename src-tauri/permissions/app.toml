@@ -28,6 +28,14 @@ commands.allow = [
   "qiling_music_library_add_remote",
   "qiling_music_library_remove",
   "qiling_music_library_clear",
+  "qiling_music_playlists_get",
+  "qiling_music_playlist_create",
+  "qiling_music_playlist_rename",
+  "qiling_music_playlist_delete",
+  "qiling_music_playlist_set_active",
+  "qiling_music_playlist_add_tracks",
+  "qiling_music_playlist_remove_track",
+  "qiling_music_playlist_reorder",
   "qiling_music_track_audio",
   "qiling_music_cache_clear"
 ]

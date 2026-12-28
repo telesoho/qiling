@@ -15,7 +15,14 @@ import type { MusicTrackView } from './musicLibrary'
 
 export const MUSIC_VOICE_EVENT = 'qiling-music-voice'
 
-export const MUSIC_VOICE_INTENTS = ['play', 'next', 'stop', 'repeat-one', 'repeat-all'] as const
+export const MUSIC_VOICE_INTENTS = [
+  'play',
+  'next',
+  'stop',
+  'repeat-one',
+  'repeat-all',
+  'shuffle',
+] as const
 
 export type MusicVoiceIntent = (typeof MUSIC_VOICE_INTENTS)[number]
 
@@ -48,7 +55,7 @@ export interface MusicVoiceTrack {
   available: boolean
 }
 
-/** 规划口令时需要的只读快照；tracks 按曲库顺序。 */
+/** 规划口令时需要的只读快照；tracks 是活动播放列表的顺序。 */
 export interface MusicVoiceSnapshot {
   status: LocalMusicStatus
   mode: PlaybackMode
@@ -62,15 +69,17 @@ export interface MusicVoicePlan {
   line: string
 }
 
-const EMPTY_LIBRARY_LINE = '曲库是空的，先在曲库窗口添加音乐'
+const EMPTY_LIBRARY_LINE = '播放列表是空的，先在曲库窗口往列表里加歌'
 const ALREADY_PLAYING_LINE = '已经在播放了'
 const NO_SESSION_LINE = '还没在播放，先让我放首歌吧'
 const LAST_TRACK_LINE = '已经是最后一首了'
 const STOPPED_LINE = '已停止'
 const REPEAT_ONE_LINE = '单曲循环'
 const REPEAT_ALL_LINE = '列表循环'
+const SHUFFLE_LINE = '随机播放'
 const ALREADY_REPEAT_ONE_LINE = '已经是单曲循环了'
 const ALREADY_REPEAT_ALL_LINE = '已经是列表循环了'
+const ALREADY_SHUFFLE_LINE = '已经是随机播放了'
 
 /** 曲目显示名：优先曲目名，缺省时用文件名（去掉路径、查询串与 hash）。 */
 export function musicTrackDisplayName(track: Pick<MusicTrackView, 'name' | 'location'>): string {
@@ -141,14 +150,20 @@ export function planMusicVoiceCommand(
     return { command: { type: 'stop' }, line: STOPPED_LINE }
   }
 
-  if (intent === 'repeat-one' || intent === 'repeat-all') {
+  if (intent === 'repeat-one' || intent === 'repeat-all' || intent === 'shuffle') {
     // 与曲库窗口的模式按钮共用同一份状态；切换模式不改变播放/暂停，也不重播。
     if (snapshot.status !== 'playing' && snapshot.status !== 'paused') {
       return { command: null, line: NO_SESSION_LINE }
     }
-    const label = intent === 'repeat-one' ? REPEAT_ONE_LINE : REPEAT_ALL_LINE
+    const label =
+      intent === 'repeat-one' ? REPEAT_ONE_LINE : intent === 'repeat-all' ? REPEAT_ALL_LINE : SHUFFLE_LINE
     if (snapshot.mode === intent) {
-      const line = intent === 'repeat-one' ? ALREADY_REPEAT_ONE_LINE : ALREADY_REPEAT_ALL_LINE
+      const line =
+        intent === 'repeat-one'
+          ? ALREADY_REPEAT_ONE_LINE
+          : intent === 'repeat-all'
+            ? ALREADY_REPEAT_ALL_LINE
+            : ALREADY_SHUFFLE_LINE
       return { command: null, line }
     }
     return { command: { type: 'setMode', mode: intent }, line: label }

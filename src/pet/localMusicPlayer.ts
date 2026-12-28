@@ -41,7 +41,8 @@ import {
 
 export interface LocalMusicPlayerDeps {
   readTrackAudio: (id: string) => Promise<ArrayBuffer>
-  loadLibrary: () => Promise<MusicLibraryView>
+  /** 当前播放队列：只来自活动播放列表；没有活动列表时抛出 music_playlist_none。 */
+  loadQueue: () => Promise<MusicLibraryView>
   emit: (event: string, payload?: unknown) => void
   onSense: (sense: {
     active: boolean
@@ -209,7 +210,7 @@ export class LocalMusicPlayer {
   private async playFromLibrary(): Promise<void> {
     const generation = ++this.generation
     try {
-      const library = await this.deps.loadLibrary()
+      const library = await this.deps.loadQueue()
       if (generation !== this.generation || this.disposed) return
       const track = this.chooseDefaultTrack(library)
       if (!track) {
@@ -225,7 +226,7 @@ export class LocalMusicPlayer {
   private async playTrack(id: string): Promise<void> {
     const generation = ++this.generation
     try {
-      const library = await this.deps.loadLibrary()
+      const library = await this.deps.loadQueue()
       if (generation !== this.generation || this.disposed) return
       const track = library.tracks.find((item) => item.id === id)
       if (!track) {
@@ -251,9 +252,10 @@ export class LocalMusicPlayer {
    * 曲目推进。
    *
    * - 上一首保持现状：第一首时回到第一首，不按模式回绕。
-   * - 手动下一首：顺序播放最后一首无操作；单曲/列表循环最后一首回绕到第一首。
+   * - 手动下一首：顺序播放最后一首无操作；单曲/列表循环最后一首回绕到第一首；
+   *   随机播放抽另一首（只有一首时仍是当前这首）。
    * - 自然播完：顺序播放最后一首清空当前曲目并停止；单曲循环重播当前；
-   *   列表循环最后一首回到第一首。
+   *   列表循环最后一首回到第一首；随机播放继续抽下一首。
    *
    * 手动下一首的无操作路径不能推进 generation，否则当前曲目后续的 ended
    * 事件会被当成过期事件忽略，顺序播放就再也不会自然停止。
@@ -262,7 +264,7 @@ export class LocalMusicPlayer {
     const generation = this.generation
     let library: MusicLibraryView
     try {
-      library = await this.deps.loadLibrary()
+      library = await this.deps.loadQueue()
     } catch (error) {
       if (generation !== this.generation || this.disposed) return
       this.fail(error)
@@ -328,8 +330,8 @@ export class LocalMusicPlayer {
 
       let mime = this.current?.mime ?? ''
       if (!mime) {
-        // 网络歌曲第一次下载后由后端回填 MIME，重新取一次曲库再建 Blob。
-        const library = await this.deps.loadLibrary().catch(() => null)
+        // 网络歌曲第一次下载后由后端回填 MIME，重新取一次当前队列再建 Blob。
+        const library = await this.deps.loadQueue().catch(() => null)
         if (generation !== this.generation || this.disposed) return
         const fresh = library?.tracks.find((item) => item.id === track.id)
         mime = fresh ? mimeForTrack(fresh) : ''

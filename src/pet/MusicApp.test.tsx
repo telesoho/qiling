@@ -41,6 +41,8 @@ describe('曲库窗口', () => {
     expect(page).toContain('正在播放')
     expect(page).toContain('从曲库选一首开始')
     expect(page).toContain('添加本地音乐…')
+    expect(page).toContain('播放列表')
+    expect(page).toContain('新建列表')
     expect(page).toContain('添加网络歌曲…')
     expect(page).toContain('清理网络缓存')
     expect(page).toContain('正在读取曲库…')

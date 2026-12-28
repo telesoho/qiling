@@ -27,8 +27,6 @@ use url::Url;
 
 /// 单个音频文件上限。与前端"解码后 10 分钟"一起控制内存峰值。
 pub const MAX_AUDIO_BYTES: u64 = 64 * 1024 * 1024;
-/// 曲库最多容纳的歌曲数，避免设置页/曲库页一次渲染过多条目。
-pub const MAX_TRACKS: usize = 1000;
 /// 可用性快照的后台刷新间隔。目录在 UNC 网络上时逐文件 stat 很贵
 /// （224 首要 2~4 秒），所以只在过期后由后台线程扫描，`view()` 只碰内存。
 const REVALIDATE_AFTER: Duration = Duration::from_secs(300);
@@ -169,7 +167,7 @@ impl MusicLibraryStore {
                             continue;
                         };
                         let key = track_key(track.kind, &track.location);
-                        if seen.insert(key) && tracks.len() < MAX_TRACKS {
+                        if seen.insert(key) {
                             tracks.push(track);
                         }
                     }
@@ -345,13 +343,6 @@ impl MusicLibraryStore {
             }) {
                 continue;
             }
-            if inner.tracks.len() >= MAX_TRACKS {
-                rejected.push(RejectedTrack {
-                    name: display_local_name(&raw),
-                    reason: "music_library_full".to_string(),
-                });
-                continue;
-            }
             let track = MusicTrack {
                 id: id_for(MusicKind::Local, &identity),
                 kind: MusicKind::Local,
@@ -393,9 +384,6 @@ impl MusicLibraryStore {
             .any(|track| track.kind == MusicKind::Remote && track.location == location)
         {
             return Ok(self.view_locked(&inner));
-        }
-        if inner.tracks.len() >= MAX_TRACKS {
-            return Err("music_library_full".to_string());
         }
         let track = MusicTrack {
             id: id_for(MusicKind::Remote, &location),
@@ -774,6 +762,31 @@ mod tests {
         assert_eq!(result.library.tracks[0].name, "song");
         assert_eq!(result.library.tracks[0].mime.as_deref(), Some("audio/mpeg"));
         assert!(result.library.tracks[0].available);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn loads_more_than_a_thousand_tracks() {
+        let dir = temp_dir("no-cap");
+        let library_path = dir.join("music-library.json");
+        let tracks: Vec<_> = (0..1001)
+            .map(|index| {
+                serde_json::json!({
+                    "id": format!("t{index}"),
+                    "kind": "local",
+                    "name": format!("song-{index}"),
+                    "location": format!("C:/music/song-{index}.mp3"),
+                    "addedAt": index,
+                })
+            })
+            .collect();
+        fs::write(
+            &library_path,
+            serde_json::to_vec(&serde_json::json!({ "version": 1, "tracks": tracks })).unwrap(),
+        )
+        .unwrap();
+        let store = MusicLibraryStore::load(library_path, dir.join("music-cache"));
+        assert_eq!(store.view().tracks.len(), 1001);
         let _ = fs::remove_dir_all(dir);
     }
 

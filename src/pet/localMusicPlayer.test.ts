@@ -157,7 +157,7 @@ function createPlayer(
   }
   const deps: LocalMusicPlayerDeps = {
     readTrackAudio: async () => new ArrayBuffer(3),
-    loadLibrary: async () => library,
+    loadQueue: async () => library,
     emit: (event, payload) => {
       emitted.push({ event, payload })
     },
@@ -472,6 +472,37 @@ describe('本地音乐播放器：自然播完与手动停止', () => {
       expect(loadPlayerState().currentId).toBe('track-1')
       expect(loadPlayerState().mode).toBe(mode)
     }
+  })
+
+  it('随机播放自然播完会换到另一首', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    savePlayerState({ version: 1, currentId: 'track-2', volume: 0.8, mode: 'shuffle' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'play' })
+    await waitForPlaying(emitted, 'track-2')
+
+    FakeAudio.last?.dispatch('ended')
+    await waitForPlaying(emitted, 'track-1')
+    expect(loadPlayerState().currentId).toBe('track-1')
+    expect(loadPlayerState().mode).toBe('shuffle')
+    random.mockRestore()
+  })
+
+  it('随机播放手动下一首不按列表顺序回绕', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    savePlayerState({ version: 1, currentId: 'track-1', volume: 0.8, mode: 'shuffle' })
+    const emitted: Array<{ event: string; payload?: unknown }> = []
+    const player = createPlayer(emitted)
+
+    player.handleCommand({ type: 'play' })
+    await waitForPlaying(emitted, 'track-1')
+
+    player.handleCommand({ type: 'next' })
+    await waitForPlaying(emitted, 'track-2')
+    expect(loadPlayerState().mode).toBe('shuffle')
+    random.mockRestore()
   })
 
   it('列表循环下第一首的上一首仍回到第一首', async () => {

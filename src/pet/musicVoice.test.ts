@@ -61,7 +61,7 @@ describe('planMusicVoiceCommand', () => {
       planMusicVoiceCommand('play', snapshot({ tracks: [], status: 'playing' })),
     ).toEqual({
       command: null,
-      line: '曲库是空的，先在曲库窗口添加音乐',
+      line: '播放列表是空的，先在曲库窗口往列表里加歌',
     })
   })
 
@@ -157,7 +157,7 @@ describe('planMusicVoiceCommand', () => {
   it('reports an empty library instead of stopping', () => {
     expect(
       planMusicVoiceCommand('stop', snapshot({ status: 'playing', tracks: [] })),
-    ).toEqual({ command: null, line: '曲库是空的，先在曲库窗口添加音乐' })
+    ).toEqual({ command: null, line: '播放列表是空的，先在曲库窗口往列表里加歌' })
   })
 
   it('ignores stop while loading', () => {
@@ -186,6 +186,7 @@ describe('planMusicVoiceCommand', () => {
     for (const [intent, mode, line] of [
       ['repeat-one', 'repeat-one', '已经是单曲循环了'],
       ['repeat-all', 'repeat-all', '已经是列表循环了'],
+      ['shuffle', 'shuffle', '已经是随机播放了'],
     ] as const) {
       expect(
         planMusicVoiceCommand(intent, snapshot({ status: 'playing', mode, currentId: 'track-a' })),
@@ -195,7 +196,7 @@ describe('planMusicVoiceCommand', () => {
 
   it('refuses to change the repeat mode without a playback session', () => {
     for (const status of ['idle', 'error'] as const) {
-      for (const intent of ['repeat-one', 'repeat-all'] as const) {
+      for (const intent of ['repeat-one', 'repeat-all', 'shuffle'] as const) {
         expect(
           planMusicVoiceCommand(intent, snapshot({ status, mode: 'sequential', currentId: 'track-a' })),
         ).toEqual({ command: null, line: '还没在播放，先让我放首歌吧' })
@@ -206,13 +207,22 @@ describe('planMusicVoiceCommand', () => {
   it('reports an empty library instead of changing the repeat mode', () => {
     expect(
       planMusicVoiceCommand('repeat-one', snapshot({ status: 'playing', tracks: [] })),
-    ).toEqual({ command: null, line: '曲库是空的，先在曲库窗口添加音乐' })
+    ).toEqual({ command: null, line: '播放列表是空的，先在曲库窗口往列表里加歌' })
   })
 
   it('ignores repeat mode commands while the player is loading', () => {
-    for (const intent of ['repeat-one', 'repeat-all'] as const) {
+    for (const intent of ['repeat-one', 'repeat-all', 'shuffle'] as const) {
       expect(planMusicVoiceCommand(intent, snapshot({ status: 'loading' }))).toBeNull()
     }
+  })
+
+  it('switches to shuffle without touching playback', () => {
+    expect(
+      planMusicVoiceCommand(
+        'shuffle',
+        snapshot({ status: 'playing', mode: 'repeat-all', currentId: 'track-a' }),
+      ),
+    ).toEqual({ command: { type: 'setMode', mode: 'shuffle' }, line: '随机播放' })
   })
 
   it('advances to the next track in sequential mode', () => {

@@ -80,7 +80,11 @@ describe('曲库播放契约', () => {
       type: 'setMode',
       mode: 'repeat-all',
     })
-    expect(parseLocalMusicCommand({ type: 'setMode', mode: 'shuffle' })).toBeNull()
+    expect(parseLocalMusicCommand({ type: 'setMode', mode: 'shuffle' })).toEqual({
+      type: 'setMode',
+      mode: 'shuffle',
+    })
+    expect(parseLocalMusicCommand({ type: 'setMode', mode: 'dance' })).toBeNull()
     expect(parseLocalMusicCommand({ type: 'setMode' })).toBeNull()
     expect(parseLocalMusicCommand({ type: 'dance' })).toBeNull()
     expect(parseLocalMusicCommand(null)).toBeNull()
@@ -140,13 +144,15 @@ describe('曲库播放契约', () => {
   })
 
   it('轮换播放模式并给出中文名', () => {
-    expect(PLAYBACK_MODES).toEqual(['sequential', 'repeat-one', 'repeat-all'])
+    expect(PLAYBACK_MODES).toEqual(['sequential', 'repeat-one', 'repeat-all', 'shuffle'])
     expect(nextPlaybackMode('sequential')).toBe('repeat-one')
     expect(nextPlaybackMode('repeat-one')).toBe('repeat-all')
-    expect(nextPlaybackMode('repeat-all')).toBe('sequential')
+    expect(nextPlaybackMode('repeat-all')).toBe('shuffle')
+    expect(nextPlaybackMode('shuffle')).toBe('sequential')
     expect(playbackModeLabel('sequential')).toBe('顺序播放')
     expect(playbackModeLabel('repeat-one')).toBe('单曲循环')
     expect(playbackModeLabel('repeat-all')).toBe('列表循环')
+    expect(playbackModeLabel('shuffle')).toBe('随机播放')
   })
 
   it('按播放模式推进曲目下标', () => {
@@ -155,13 +161,18 @@ describe('曲库播放契约', () => {
     expect(nextTrackIndex('sequential', 2, 3, 1)).toBeNull()
     expect(nextTrackIndex('repeat-one', 2, 3, 1)).toBe(0)
     expect(nextTrackIndex('repeat-all', 2, 3, 1)).toBe(0)
+    expect(nextTrackIndex('shuffle', 1, 3, 1, () => 0)).toBe(0)
+    expect(nextTrackIndex('shuffle', 1, 3, 1, () => 0.9)).toBe(2)
+    expect(nextTrackIndex('shuffle', 0, 1, 1, () => 0.5)).toBe(0)
+    expect(nextTrackIndex('shuffle', 2, 3, 1, () => 0)).toBe(0)
     expect(nextTrackIndex('sequential', 0, 3, -1)).toBe(0)
     expect(nextTrackIndex('sequential', 2, 3, -1)).toBe(1)
     expect(nextTrackIndex('sequential', 1, 0, 1)).toBeNull()
   })
 
   it('非法模式输入回落到顺序播放', () => {
-    expect(parsePlaybackMode('shuffle')).toBe('sequential')
+    expect(parsePlaybackMode('shuffle')).toBe('shuffle')
+    expect(parsePlaybackMode('dance')).toBe('sequential')
     expect(parsePlaybackMode(undefined)).toBe('sequential')
     expect(parsePlaybackMode(null)).toBe('sequential')
     expect(parsePlaybackMode('repeat-one')).toBe('repeat-one')

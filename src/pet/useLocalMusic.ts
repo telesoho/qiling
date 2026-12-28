@@ -16,7 +16,8 @@ import {
   parseLocalMusicCommand,
   type LocalMusicSense,
 } from './localMusic'
-import { loadMusicLibrary } from './musicLibrary'
+import { musicErrorMessage, type MusicLibraryView } from './musicLibrary'
+import { loadPlaybackLibrary } from './musicPlaylists'
 import {
   MUSIC_VOICE_EVENT,
   musicTrackDisplayName,
@@ -56,7 +57,7 @@ export function useLocalMusic(options: {
     const engine = new LocalMusicPlayer({
       readTrackAudio: (id) =>
         invoke<ArrayBuffer>('qiling_music_track_audio', { id }),
-      loadLibrary: loadMusicLibrary,
+      loadQueue: loadPlaybackLibrary,
       emit: (event, payload) => {
         void emit(event, payload).catch(() => {})
       },
@@ -92,8 +93,18 @@ export function useLocalMusic(options: {
       .catch(() => {})
 
     const respondToMusicVoice = async (request: MusicVoiceRequest): Promise<void> => {
-      const library = await loadMusicLibrary().catch(() => null)
-      if (!alive || request.requestId !== latestVoiceRequest || !library) return
+      let library: MusicLibraryView
+      try {
+        library = await loadPlaybackLibrary()
+      } catch (error) {
+        if (!alive || request.requestId !== latestVoiceRequest) return
+        await invoke('qiling_music_voice_result', {
+          requestId: request.requestId,
+          line: musicErrorMessage(error),
+        }).catch(() => {})
+        return
+      }
+      if (!alive || request.requestId !== latestVoiceRequest) return
       const snapshot = engine.snapshot()
       const plan = planMusicVoiceCommand(request.intent, {
         status: snapshot.status,

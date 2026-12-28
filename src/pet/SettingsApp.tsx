@@ -1018,7 +1018,7 @@ export default function SettingsApp(): JSX.Element {
         </details>
         <h3>曲库</h3>
         <p>
-          曲库支持本地音频文件与网络音频直链；器灵播放时按曲库顺序进行，关闭曲库窗口也不会停止播放。
+          曲库支持本地音频文件与网络音频直链；器灵只按播放列表播放（先在曲库窗口建列表），关闭曲库窗口也不会停止播放。
           曲库播放与系统声音共用上面的「听音乐时自动切换状态」开关和三档能量阈值；两个音乐判定分数只作用于系统声音。
         </p>
         <button type="button" disabled={!native} onClick={() => void invoke('qiling_music_open')}>

@@ -10,13 +10,13 @@ import { musicErrorMessage } from './musicLibrary'
 
 export type LocalMusicStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
 
-/** 播放模式：顺序播放、单曲循环、列表循环。 */
-export type PlaybackMode = 'sequential' | 'repeat-one' | 'repeat-all'
+/** 播放模式：顺序播放、单曲循环、列表循环、随机播放。 */
+export type PlaybackMode = 'sequential' | 'repeat-one' | 'repeat-all' | 'shuffle'
 
 export const DEFAULT_PLAYBACK_MODE: PlaybackMode = 'sequential'
 
 /** 点击模式按钮时的轮换顺序。 */
-export const PLAYBACK_MODES: PlaybackMode[] = ['sequential', 'repeat-one', 'repeat-all']
+export const PLAYBACK_MODES: PlaybackMode[] = ['sequential', 'repeat-one', 'repeat-all', 'shuffle']
 
 /** 非法/缺失的输入按顺序播放处理（旧记录迁移也走这里）。 */
 export function parsePlaybackMode(value: unknown): PlaybackMode {
@@ -34,6 +34,8 @@ export function playbackModeLabel(mode: PlaybackMode): string {
       return '单曲循环'
     case 'repeat-all':
       return '列表循环'
+    case 'shuffle':
+      return '随机播放'
     default:
       return '顺序播放'
   }
@@ -44,7 +46,8 @@ export function playbackModeLabel(mode: PlaybackMode): string {
  *
  * - 没有当前曲目（或当前曲目已不在曲库）时从第一首开始；
  * - 上一首在第一首时保持第一首，不按模式回绕；
- * - 顺序播放最后一首没有下一首（返回 null），循环模式回绕到第一首。
+ * - 顺序播放最后一首没有下一首（返回 null），循环模式回绕到第一首；
+ * - 随机播放从其余曲目里抽一首，只有一首时仍落在这一首。
  *
  * 播放器与语音口令共用这一套推进规则，避免两边对“下一首”的理解漂移。
  */
@@ -53,10 +56,16 @@ export function nextTrackIndex(
   index: number,
   count: number,
   direction: 1 | -1,
+  random: () => number = Math.random,
 ): number | null {
   if (count <= 0) return null
   if (index < 0 || index >= count) return 0
   if (direction < 0) return Math.max(0, index - 1)
+  if (mode === 'shuffle') {
+    if (count === 1) return 0
+    const pick = Math.min(count - 2, Math.floor(random() * (count - 1)))
+    return pick >= index ? pick + 1 : pick
+  }
   if (index + 1 < count) return index + 1
   return mode === 'sequential' ? null : 0
 }

@@ -1003,6 +1003,40 @@ html.pet-window #root {
   line-height: 1.55;
 }
 
+.music-playlist-create,
+.music-playlist-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.music-playlist-create input,
+.music-playlist-toolbar input {
+  flex: 1;
+  min-width: 140px;
+}
+
+.music-playlist-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.music-playlist-list button.is-active {
+  border-color: #c89a6c;
+  background: #fdf3e8;
+}
+
+.music-pick {
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+}
+
 .music-track-list {
   display: flex;
   flex-direction: column;
