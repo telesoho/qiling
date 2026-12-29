@@ -8,6 +8,7 @@ export interface VoiceChoice {
 }
 
 export type LocalSpeakResult = 'played' | 'cancelled' | 'failed' | 'unavailable'
+export type QiLingSpeakResult = 'finished' | 'cancelled'
 
 /**
  * Prefer a zh-CN system voice when CosyVoice is not available.
@@ -150,6 +151,7 @@ let activeEdgeRequestId: string | null = null
 let audible = false
 let audibleLine = ''
 let heardLine = ''
+let activeSpeakCompletion: ((result: QiLingSpeakResult) => void) | null = null
 const listeners = new Set<(value: boolean) => void>()
 const captionListeners = new Set<(value: { line: string; text: string }) => void>()
 const mouthListeners = new Set<(value: { audible: boolean; audibleLine: string; heardLine: string }) => void>()
@@ -161,6 +163,14 @@ function setSpeaking(next: boolean): void {
   if (speaking === next) return
   speaking = next
   listeners.forEach((listener) => listener(next))
+  if (!next) settleSpeakCompletion('finished')
+}
+
+function settleSpeakCompletion(result: QiLingSpeakResult): void {
+  const resolve = activeSpeakCompletion
+  if (!resolve) return
+  activeSpeakCompletion = null
+  resolve(result)
 }
 
 function setCaption(next: string): void {
@@ -1079,15 +1089,19 @@ async function runSpeak(line: string, mine: number): Promise<void> {
 }
 
 /** Read a settled line with the selected engine, falling back to system speech if needed. */
-export function speakQiLing(text: string): void {
+export function speakQiLing(text: string): Promise<QiLingSpeakResult> {
   const line = text.trim()
   if (!line || (!inTauri() && !engine())) {
     if (line) activeLine = line
     stopQiLing()
-    return
+    return Promise.resolve('cancelled')
   }
+  settleSpeakCompletion('cancelled')
   const restarting = pending || speaking || player !== null || streamStop !== null || needsGap
   const mine = ++token
+  const done = new Promise<QiLingSpeakResult>((resolve) => {
+    activeSpeakCompletion = resolve
+  })
   pending = true
   activeLine = line
   restoreQiLing()
@@ -1111,10 +1125,20 @@ export function speakQiLing(text: string): void {
       })
     }
   }
-  void runSpeak(line, mine)
+  void runSpeak(line, mine).catch((error: unknown) => {
+    if (mine !== token) return
+    console.warn('语音播报失败', String(error))
+    clearCaptionClock()
+    pending = false
+    setSpeaking(false)
+    setCaption(line)
+    finishLine(line)
+  })
+  return done
 }
 
 export function stopQiLing(): void {
+  settleSpeakCompletion('cancelled')
   token += 1
   const line = activeLine
   const active = pending || speaking || player !== null || streamStop !== null
@@ -1146,6 +1170,10 @@ export function subscribeQiLingSpeaking(onChange: (speaking: boolean) => void): 
   return () => {
     listeners.delete(onChange)
   }
+}
+
+export function isQiLingSpeaking(): boolean {
+  return speaking
 }
 
 function subscribeQiLingCaption(onChange: (caption: { line: string; text: string }) => void): () => void {
@@ -1209,7 +1237,7 @@ export function usePetSpeech(input: {
     })
     if (plan.action === 'speak') {
       handled.current = plan.line
-      speakQiLing(plan.line)
+      void speakQiLing(plan.line)
     } else if (plan.action === 'stop') {
       const line = input.text.trim()
       const settled = input.phase === 'ready' || input.phase === 'fallback'

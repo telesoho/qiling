@@ -11,6 +11,7 @@ mod music_library;
 mod music_playlist;
 mod narration;
 mod pet_pack;
+mod speech_queue;
 mod spirit;
 mod voice;
 mod voice_assistant;
@@ -73,6 +74,8 @@ pub struct AppState {
     turns: Arc<voice_assistant::TurnGate>,
     /// The last lines other apps asked the pet to read, for "刚才讲了什么".
     narrations: Arc<narration::NarrationLog>,
+    /// Pending external speech requests, consumed by the pet window.
+    speech_queue: Arc<speech_queue::SpeechQueue>,
     /// Installed character resource packs and the active character.
     packs: Arc<pet_pack::PetPackRegistry>,
     /// System audio loopback for the music-following state.
@@ -639,6 +642,16 @@ fn qiling_voice_cancel(state: State<AppState>, engine: Option<String>) {
         "breeze" => state.breeze_voice.cancel(),
         _ => state.voice.cancel(),
     }
+}
+
+#[tauri::command]
+fn qiling_speech_queue_next(
+    state: State<AppState>,
+) -> Result<Option<speech_queue::QueuedSpeech>, String> {
+    state
+        .speech_queue
+        .take_next()
+        .map_err(|error| format!("speech_queue_failed:{error:?}"))
 }
 
 #[tauri::command]
@@ -1299,6 +1312,7 @@ fn main() {
                     .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err))?,
             );
             let narrations = Arc::new(narration::NarrationLog::default());
+            let speech_queue = Arc::new(speech_queue::SpeechQueue::default());
             let packs = Arc::new(
                 pet_pack::PetPackRegistry::load(packs_root)
                     .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?,
@@ -1319,6 +1333,7 @@ fn main() {
                 protocol: protocol.clone(),
                 turns: Arc::new(voice_assistant::TurnGate::default()),
                 narrations: Arc::clone(&narrations),
+                speech_queue: Arc::clone(&speech_queue),
                 packs,
                 music: Arc::new(music::MusicSense::new()),
                 music_library: Arc::new(music_library::MusicLibraryStore::load(
@@ -1338,7 +1353,7 @@ fn main() {
             create_bubble(app)?;
             build_tray(app.handle())?;
             let handle = app.handle().clone();
-            std::thread::spawn(move || http::serve(handle, protocol, narrations));
+            std::thread::spawn(move || http::serve(handle, protocol, narrations, speech_queue));
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -1416,6 +1431,7 @@ fn main() {
             qiling_voice_status,
             qiling_voice_synthesize,
             qiling_voice_cancel,
+            qiling_speech_queue_next,
             qiling_edge_voice_list,
             qiling_edge_voice_synthesize,
             qiling_edge_voice_cancel,

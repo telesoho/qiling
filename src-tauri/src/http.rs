@@ -12,6 +12,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::speech_queue::{QueueError, SpeechQueue};
 use crate::spirit::{handle_websocket, PairingManager, ProtocolEventEmitter};
 
 pub const DEFAULT_PORT: u16 = 8766;
@@ -215,12 +216,14 @@ struct HttpState {
     app: AppHandle,
     pairing: Arc<PairingManager>,
     narrations: Arc<crate::narration::NarrationLog>,
+    speech_queue: Arc<SpeechQueue>,
 }
 
 pub fn serve(
     app: AppHandle,
     pairing: Arc<PairingManager>,
     narrations: Arc<crate::narration::NarrationLog>,
+    speech_queue: Arc<SpeechQueue>,
 ) {
     let addr = listen_addr();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -246,6 +249,7 @@ pub fn serve(
             app,
             pairing,
             narrations,
+            speech_queue,
         };
         if let Err(err) = axum::serve(listener, router(state)).await {
             eprintln!("器灵本机服务退出: {err}");
@@ -264,6 +268,10 @@ fn router(state: HttpState) -> Router {
         .route(
             "/v1/say",
             get(method_not_allowed).post(say).options(options),
+        )
+        .route(
+            "/v1/say/queue",
+            get(method_not_allowed).post(queue_say).options(options),
         )
         .route(
             "/v1/cancel",
@@ -286,44 +294,116 @@ async fn health() -> Json<Value> {
 }
 
 async fn say(State(state): State<HttpState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !request_origin_allowed(&headers) {
-        return StatusCode::FORBIDDEN.into_response();
+    let line = match parse_say_request(&headers, &body) {
+        Ok(line) => line,
+        Err(response) => return response,
+    };
+    if line.phase == "say" && !line.text.is_empty() {
+        // Kept for a follow-up question like "刚才讲了什么".
+        state.narrations.record(&line.source, &line.text);
     }
-    if !content_type_is_json(&headers) {
-        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    if let Err(err) = state.app.emit("qiling-line", &line) {
+        eprintln!("器灵台词转发失败: {err}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "internal_error" })),
+        )
+            .into_response();
     }
-    let body = match std::str::from_utf8(&body) {
-        Ok(body) => body,
-        Err(_) => {
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+async fn queue_say(State(state): State<HttpState>, headers: HeaderMap, body: Bytes) -> Response {
+    let line = match parse_say_request(&headers, &body) {
+        Ok(line) => line,
+        Err(response) => return response,
+    };
+    let line = match validate_queue_say(line) {
+        Ok(line) => line,
+        Err(reason) => {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(json!({ "ok": false, "error": "bad_json" })),
+                Json(json!({ "ok": false, "error": reason })),
             )
-                .into_response()
+                .into_response();
         }
     };
-    match parse_say(body) {
-        Ok(line) => {
-            if line.phase == "say" && !line.text.is_empty() {
-                // Kept for a follow-up question like "刚才讲了什么".
-                state.narrations.record(&line.source, &line.text);
+
+    let (queued, position) =
+        match state
+            .speech_queue
+            .enqueue(line.source.clone(), line.text.clone(), line.mood.clone())
+        {
+            Ok(queued) => queued,
+            Err(QueueError::Full) => {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({ "ok": false, "error": "queue_full" })),
+                )
+                    .into_response();
             }
-            if let Err(err) = state.app.emit("qiling-line", &line) {
-                eprintln!("器灵台词转发失败: {err}");
+            Err(error) => {
+                eprintln!("器灵语音队列入队失败: {error:?}");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({ "ok": false, "error": "internal_error" })),
                 )
                     .into_response();
             }
-            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        };
+
+    if let Err(error) = state.app.emit("qiling-say-queued", ()) {
+        if let Err(remove_error) = state.speech_queue.remove(queued.id) {
+            eprintln!("器灵语音队列回滚失败: {remove_error:?}");
         }
-        Err(reason) => (
+        eprintln!("器灵语音队列通知失败: {error}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "internal_error" })),
+        )
+            .into_response();
+    }
+
+    state.narrations.record(&line.source, &line.text);
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "ok": true,
+            "id": queued.id,
+            "position": position,
+        })),
+    )
+        .into_response()
+}
+
+fn parse_say_request(headers: &HeaderMap, body: &[u8]) -> Result<Say, Response> {
+    if !request_origin_allowed(headers) {
+        return Err(StatusCode::FORBIDDEN.into_response());
+    }
+    if !content_type_is_json(headers) {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
+    }
+    let body = std::str::from_utf8(body).map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "bad_json" })),
+        )
+            .into_response()
+    })?;
+    parse_say(body).map_err(|reason| {
+        (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": reason })),
         )
-            .into_response(),
+            .into_response()
+    })
+}
+
+fn validate_queue_say(line: Say) -> Result<Say, &'static str> {
+    if line.phase != "say" || line.text.is_empty() {
+        return Err("queue_requires_say");
     }
+    Ok(line)
 }
 
 async fn cancel(State(state): State<HttpState>, headers: HeaderMap) -> StatusCode {
@@ -469,7 +549,7 @@ async fn favicon() -> Response {
 mod tests {
     use super::{
         allowed_origin, asset, content_type_is_json, listen_addr, origin_allowed, parse_env,
-        parse_origin_list, parse_say, request_origin_allowed,
+        parse_origin_list, parse_say, request_origin_allowed, validate_queue_say,
     };
     use axum::http::{header, HeaderMap, HeaderValue};
 
@@ -529,6 +609,7 @@ mod tests {
         let spec = std::str::from_utf8(spec.body).unwrap();
         assert!(spec.starts_with("openapi: 3.1.0"));
         assert!(spec.contains("/v1/say"));
+        assert!(spec.contains("/v1/say/queue"));
         assert!(spec.contains("bad_text"));
 
         assert!(asset("/docs/swagger-ui.css").unwrap().body.len() > 100_000);
@@ -557,6 +638,23 @@ mod tests {
         assert!(
             parse_say(r#"{"source":"siju","phase":"idle","text":"","mood":"neutral"}"#).is_ok()
         );
+    }
+
+    #[test]
+    fn queued_speech_requires_a_nonempty_say_phase() {
+        let line =
+            parse_say(r#"{"source":"test","phase":"say","text":"排队台词","mood":"neutral"}"#)
+                .unwrap();
+        assert_eq!(validate_queue_say(line).unwrap().text, "排队台词");
+
+        let thinking =
+            parse_say(r#"{"source":"test","phase":"thinking","text":"稍等","mood":"neutral"}"#)
+                .unwrap();
+        assert_eq!(validate_queue_say(thinking), Err("queue_requires_say"));
+
+        let empty =
+            parse_say(r#"{"source":"test","phase":"say","text":"  ","mood":"neutral"}"#).unwrap();
+        assert_eq!(validate_queue_say(empty), Err("queue_requires_say"));
     }
 
     #[test]

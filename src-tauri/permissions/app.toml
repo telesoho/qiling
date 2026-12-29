@@ -53,6 +53,7 @@ commands.allow = [
   "qiling_voice_status",
   "qiling_voice_synthesize",
   "qiling_voice_cancel",
+  "qiling_speech_queue_next",
   "qiling_edge_voice_list",
   "qiling_edge_voice_synthesize",
   "qiling_edge_voice_cancel",

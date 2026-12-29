@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { QiLingPhase } from '../lib/phase'
 import { idleLine, initialPetLine, publishLine, subscribeLine, type PetLine } from '../lib/line'
 import { closeSpeechBubble, loadQiLingSettings, saveQiLingSettings, watchQiLingSettings } from '../lib/settings'
-import { duckQiLing, usePetSpeech } from '../lib/speech'
+import { duckQiLing, isQiLingSpeaking, speakQiLing, usePetSpeech } from '../lib/speech'
 import {
   WAKE_ACKNOWLEDGMENT,
   isListeningPaused,
@@ -52,8 +52,17 @@ function speakPhase(phase: LinePhase): QiLingPhase {
   return 'idle'
 }
 
+interface QueuedSpeech {
+  id: number
+  source: string
+  text: string
+  mood: PetLine['mood']
+}
+
 export default function PetApp(): JSX.Element {
   const [line, setLine] = useState<PetLine>(() => initialPetLine(inTauri()))
+  const [queuedLine, setQueuedLine] = useState<PetLine | null>(null)
+  const [queueRevision, setQueueRevision] = useState(0)
   const [voice, setVoiceOn] = useState(() => loadQiLingSettings().voice)
   const [musicOn, setMusicOn] = useState(() => loadQiLingSettings().music)
   const [musicTuning, setMusicTuning] = useState(() => loadQiLingSettings().musicTuning)
@@ -76,6 +85,9 @@ export default function PetApp(): JSX.Element {
   )
   const lineRef = useRef<PetLine>(line)
   lineRef.current = line
+  const queuePumpRunning = useRef(false)
+  const deferredQueueItem = useRef<QueuedSpeech | null>(null)
+  const queueWakeRevision = useRef(0)
   const [ready, setReady] = useState(() => !inTauri())
   const published = useRef<PetStateId | null>(null)
   const sawLine = useRef(false)
@@ -121,17 +133,20 @@ export default function PetApp(): JSX.Element {
     phase: speechPhaseNow,
     text: speechText,
   })
+  const displayLine = queuedLine ?? line
   const playback = playbackFor({
     voice,
-    phase: line.phase,
-    text: line.text,
+    phase: displayLine.phase,
+    text: displayLine.text,
     audible: speech.audible,
     audibleLine: speech.audibleLine,
     heardLine: speech.heardLine,
   })
-  const bubbleText = bubbleLine(stateId, line.text, idle?.line)
+  const bubbleText = bubbleLine(stateId, displayLine.text, idle?.line)
   const interruptRef = useRef(speech.interrupt)
   interruptRef.current = speech.interrupt
+  const queueContext = useRef({ voice, ready, shown, phase: line.phase })
+  queueContext.current = { voice, ready, shown, phase: line.phase }
   const drag = usePetDrag({
     onGrab: () => setPickup((phase) => pickupPhaseAfterPress(segments, phase)),
     onRelease: () => setPickup((phase) => pickupPhaseAfterRelease(segments, phase)),
@@ -218,8 +233,82 @@ export default function PetApp(): JSX.Element {
 
   useEffect(() => {
     if (inTauri()) publishLine(idleLine)
-    return subscribeLine(setLine)
+    return subscribeLine((next) => {
+      setQueuedLine(null)
+      lineRef.current = next
+      queueContext.current.phase = next.phase
+      setLine(next)
+    })
   }, [])
+
+  useEffect(() => {
+    if (!inTauri()) return
+    let dead = false
+    let stop = () => {}
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen('qiling-say-queued', () => {
+          queueWakeRevision.current += 1
+          setQueueRevision((revision) => revision + 1)
+        }),
+      )
+      .then((unlisten) => {
+        if (dead) unlisten()
+        else {
+          stop = unlisten
+          setQueueRevision((revision) => revision + 1)
+        }
+      })
+      .catch((error: unknown) => {
+        console.warn('无法订阅语音队列', String(error))
+      })
+    return () => {
+      dead = true
+      stop()
+    }
+  }, [])
+
+  useEffect(() => {
+    const canPlayQueue = () => {
+      const current = queueContext.current
+      return (
+        current.voice &&
+        current.ready &&
+        current.shown &&
+        current.phase !== 'thinking' &&
+        !isQiLingSpeaking()
+      )
+    }
+    if (!inTauri() || queuePumpRunning.current || !canPlayQueue()) return
+
+    queuePumpRunning.current = true
+    const wakeRevision = queueWakeRevision.current
+    void (async () => {
+      try {
+        while (canPlayQueue()) {
+          const queued =
+            deferredQueueItem.current ??
+            (await invoke<QueuedSpeech | null>('qiling_speech_queue_next'))
+          if (!queued) break
+          deferredQueueItem.current = null
+          if (!canPlayQueue()) {
+            deferredQueueItem.current = queued
+            break
+          }
+          setQueuedLine({ phase: 'say', text: queued.text, mood: queued.mood })
+          await speakQiLing(queued.text)
+          setQueuedLine(null)
+        }
+      } catch (error) {
+        console.warn('语音队列播放失败', String(error))
+      } finally {
+        queuePumpRunning.current = false
+        if (queueWakeRevision.current !== wakeRevision) {
+          setQueueRevision((revision) => revision + 1)
+        }
+      }
+    })()
+  }, [queueRevision, line.phase, ready, shown, speech.speaking, voice])
 
   useEffect(() => {
     if (!isListeningPaused(voiceAssistantState)) {
@@ -513,14 +602,14 @@ export default function PetApp(): JSX.Element {
   }, [shown, ready])
 
   useEffect(() => {
-    const narratingNow = line.phase !== 'idle'
+    const narratingNow = displayLine.phase !== 'idle'
     if (!sawLine.current) {
       sawLine.current = true
       if (!narratingNow) return
     }
     const next = poseForLine({
-      phase: line.phase,
-      mood: line.mood,
+      phase: displayLine.phase,
+      mood: displayLine.mood,
       voice,
       playback,
     })
@@ -531,7 +620,7 @@ export default function PetApp(): JSX.Element {
     if (published.current === next) return
     published.current = next
     publishPet({ type: 'state', state: next })
-  }, [line.phase, line.mood, line.text, voice, playback])
+  }, [displayLine.phase, displayLine.mood, displayLine.text, voice, playback])
 
   useEffect(() => {
     const stop = subscribePet((message) => {

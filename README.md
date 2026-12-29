@@ -25,6 +25,7 @@
 | --- | --- | --- |
 | GET | `/v1/health` | 健康检查：返回 `{ "ok": true, "name": "器灵" }` |
 | POST | `/v1/say` | 让器灵朗读文本，参数包含 `source`、`phase`、`text`、`mood` |
+| POST | `/v1/say/queue` | 将非空 `say` 台词加入 FIFO 队列（最多 32 条待播） |
 | POST | `/v1/cancel` | 停止当前正在朗读的内容 |
 | GET | `/docs` | Swagger UI，可直接在浏览器里试接口 |
 | GET | `/openapi.yaml` | 协议原文（OpenAPI 3.1） |
@@ -36,6 +37,7 @@
 - `mood`：`neutral`、`up`、`down`
   - 用于决定动画表情与说话状态，例如优势、劣势、讲解。
 - `source`：调用来源标识。
+- `/v1/say` 是即时播报，会打断当前语音；`/v1/say/queue` 排队等待。即时播报或 `/v1/cancel` 不会清除尚未开始的队列内容；队列仅保存在进程内，器灵退出后丢弃。
 
 > 现有 HTTP 接口以 `docs/openapi.yaml` 为准，Swagger UI 资源内嵌在程序中，离线也能查看。启动器灵后，可在浏览器访问 `http://127.0.0.1:8766/docs`（如果改过 `QILING_PORT`，请使用对应端口）。
 

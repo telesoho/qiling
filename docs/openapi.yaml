@@ -12,12 +12,13 @@ info:
 
     约定：
 
-    - 旧 HTTP API 无客户端身份认证，也不要暴露到局域网；本机原生程序仍可直接调用。浏览器写请求要求可信 Origin，`/v1/say` 还要求 `application/json`，但 Origin 校验不是身份认证。
+    - 旧 HTTP API 无客户端身份认证，也不要暴露到局域网；本机原生程序仍可直接调用。浏览器写请求要求可信 Origin，`/v1/say` 与 `/v1/say/queue` 还要求 `application/json`，但 Origin 校验不是身份认证。
     - `POST /v1/say` 只是把台词交给宠物，返回 `{"ok": true}` 时还没有开始朗读。是否出声取决于宠物当前是否静音，以及本机语音服务是否就绪。
     - 新的 `/v1/say` 会接管正在读的上一句；要主动停下用 `POST /v1/cancel`。
+    - `POST /v1/say/queue` 按 FIFO 排队，最多保留 32 条待播台词；即时 `/v1/say` 或 `/v1/cancel` 打断当前语音时，队列中尚未开始的台词保留。
     - 请求体上限为 64 KiB；超限返回 `413`。
     - 已知 API 路径接受 `OPTIONS` 预检；CORS 只允许器灵/识局本机开发 Origin、当前本机服务 Origin 与 Tauri 应用 Origin，不使用通配符。写请求也会拒绝非可信 Origin。
-    - 未知路径返回 `404`；不支持的方法通常返回 `405`。旧 `/v1/say` 和 `/v1/cancel` 的 GET 明确返回空 `404`。
+    - 未知路径返回 `404`；不支持的方法通常返回 `405`。`/v1/say`、`/v1/say/queue` 和 `/v1/cancel` 的 GET 明确返回空 `404`。
     - 请求由本机异步 HTTP/WebSocket 服务并行处理；不对高并发作额外承诺。
 
     本协议原文在 `GET /openapi.yaml`，Swagger UI 在 `GET /docs`。
@@ -127,13 +128,72 @@ paths:
           description: 请求体超过 64 KiB
         '415':
           description: Content-Type 不是 application/json
+  /v1/say/queue:
+    post:
+      tags: [台词]
+      operationId: queueSay
+      summary: 排队朗读一句台词
+      description: |
+        接受一条非空的 `phase: say` 台词，按全局 FIFO 队列朗读。最多保留 32 条尚未开始的台词；队列满时返回 `429 queue_full`。
+
+        接口返回 `202` 只代表台词已入队，不代表已经开始或完成朗读。宠物隐藏或语音关闭时会暂停出队，恢复可播状态后继续。
+
+        即时 `/v1/say` 仍会打断当前语音，但不会清除待播队列；被打断的当前句不会从头重播，剩余队列会在即时语音结束后继续。`/v1/cancel` 同样只停止当前语音，待播队列保留并继续。
+
+        队列只保存在器灵进程内，退出器灵时待播台词会丢弃。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SayRequest'
+            example:
+              source: douyin-live
+              phase: say
+              text: 谢谢大家的支持。
+              mood: up
+      responses:
+        '202':
+          description: 已入队，不代表已经开始朗读
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueAck'
+              example:
+                ok: true
+                id: 12
+                position: 2
+        '400':
+          description: 请求不合规，或 phase 不是 say、text 为空
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                ok: false
+                error: queue_requires_say
+        '403':
+          description: Origin 不受信任
+        '413':
+          description: 请求体超过 64 KiB
+        '415':
+          description: Content-Type 不是 application/json
+        '429':
+          description: 待播队列已满
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                ok: false
+                error: queue_full
   /v1/cancel:
     post:
       tags: [台词]
       operationId: cancel
       summary: 停止正在读的那句
       description: |
-        打断宠物当前的朗读与合成；没有在念时调用也安全。
+        打断宠物当前的朗读与合成；没有在念时调用也安全。不会清除 `/v1/say/queue` 中尚未开始的台词。
         请求体被忽略。
       responses:
         '204':
@@ -187,6 +247,22 @@ components:
         ok:
           type: boolean
           const: true
+    QueueAck:
+      type: object
+      additionalProperties: false
+      required: [ok, id, position]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        id:
+          type: integer
+          minimum: 1
+          description: 本次入队的进程内标识。
+        position:
+          type: integer
+          minimum: 1
+          description: 入队时在待播队列中的位置（从 1 开始）；不包括当前正在播放的台词。
     Error:
       type: object
       additionalProperties: false
@@ -205,7 +281,9 @@ components:
             - `bad_phase`：`phase` 不是 `thinking`、`say`、`idle`。
             - `bad_mood`：`mood` 不是 `neutral`、`up`、`down`。
             - `bad_text`：`text` 超过 400 个字符（按 Unicode 码点算，trim 前）。
-          enum: [bad_json, bad_source, bad_phase, bad_mood, bad_text]
+            - `queue_requires_say`：排队接口只接受 `phase: say` 且非空的台词。
+            - `queue_full`：队列达到待播容量上限。
+          enum: [bad_json, bad_source, bad_phase, bad_mood, bad_text, queue_requires_say, queue_full]
     Phase:
       type: string
       enum: [thinking, say, idle]
