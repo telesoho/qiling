@@ -105,6 +105,8 @@ export interface VoiceRoute {
 
 const SYSTEM_DETAIL = '使用 Windows 系统语音。'
 const FALLBACK_DETAIL = '这一句没合成成功，先用了系统语音。下一句会再试所选的声音。'
+const EDGE_RETRY_DELAY_MS = 200
+const EDGE_MAX_ATTEMPTS = 2
 
 type BoundaryEvent = { charIndex?: number; charLength?: number }
 
@@ -533,8 +535,9 @@ export function stopVoiceTest(): void {
   activeTest = null
 }
 
-export function noteVoiceFallback(): void {
-  console.warn(FALLBACK_DETAIL)
+export function noteVoiceFallback(error?: unknown): void {
+  if (error === undefined) console.warn(FALLBACK_DETAIL)
+  else console.warn(FALLBACK_DETAIL, String(error))
   // Do not pin the route. The preview is another window, so a latch kept the pet on the system voice.
   if (typeof window === 'undefined') return
   window.dispatchEvent(new CustomEvent('qiling-voice-fallback'))
@@ -944,31 +947,51 @@ async function tryEdgeVoice(line: string, mine: number): Promise<LocalSpeakResul
   const route = await loadVoiceRoute()
   if (mine !== token) return 'cancelled'
   if (route.engine !== 'edge') return 'unavailable'
-  const requestId = newEdgeRequestId()
-  activeEdgeRequestId = requestId
-  try {
-    const { invoke } = await import('@tauri-apps/api/core')
-    const audioBase64 = await invoke<string>('qiling_edge_voice_synthesize', {
-      requestId,
-      text: line,
-      voice: loadQiLingSettings().edgeVoice,
-    })
+
+  let lastResult: LocalSpeakResult = 'failed'
+  let lastError: unknown
+  for (let attempt = 0; attempt < EDGE_MAX_ATTEMPTS; attempt += 1) {
     if (mine !== token) return 'cancelled'
-    const context = audioContextFor()
-    const buffer = await context.decodeAudioData(decodeBase64(audioBase64))
-    if (mine !== token) return 'cancelled'
-    const result = await playDecodedAudio(line, mine, context, buffer)
-    if (result === 'failed' || result === 'unavailable') noteVoiceFallback()
-    return result
-  } catch (error) {
-    if (mine !== token) return 'cancelled'
-    const kind = classifyLocalError(error)
-    if (kind === 'cancelled') return 'cancelled'
-    noteVoiceFallback()
-    return kind
-  } finally {
-    if (activeEdgeRequestId === requestId) activeEdgeRequestId = null
+    const requestId = newEdgeRequestId()
+    activeEdgeRequestId = requestId
+    let synthesisCompleted = false
+    let retryable = true
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const audioBase64 = await invoke<string>('qiling_edge_voice_synthesize', {
+        requestId,
+        text: line,
+        voice: loadQiLingSettings().edgeVoice,
+      })
+      synthesisCompleted = true
+      if (mine !== token) return 'cancelled'
+      const context = audioContextFor()
+      const buffer = await context.decodeAudioData(decodeBase64(audioBase64))
+      if (mine !== token) return 'cancelled'
+      const result = await playDecodedAudio(line, mine, context, buffer)
+      if (result !== 'failed' && result !== 'unavailable') return result
+      lastResult = result
+      lastError = `Edge audio playback ${result}`
+    } catch (error) {
+      if (mine !== token) return 'cancelled'
+      const kind = classifyLocalError(error)
+      if (kind === 'cancelled') return 'cancelled'
+      lastResult = kind
+      lastError = error
+      retryable = synthesisCompleted || kind === 'unavailable'
+    } finally {
+      if (activeEdgeRequestId === requestId) activeEdgeRequestId = null
+    }
+
+    if (retryable && attempt + 1 < EDGE_MAX_ATTEMPTS) {
+      await new Promise<void>((resolve) => setTimeout(resolve, EDGE_RETRY_DELAY_MS))
+    } else {
+      break
+    }
   }
+  if (mine !== token) return 'cancelled'
+  noteVoiceFallback(lastError)
+  return lastResult
 }
 
 function beginSystemUtterance(line: string, mine: number): void {

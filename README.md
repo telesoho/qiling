@@ -104,7 +104,7 @@ Breeze 运行时与 GGUF 权重安装在 `%APPDATA%\com.qiling.pet\breeze\`；�
 - 通过 Rust `edge-tts-rust` 连接 Edge Read Aloud 在线服务，不需要安装 Python。
 - 默认中文音色：`zh-CN-XiaoxiaoNeural`
 - 在器灵设置中，可点击“读取 Edge 音色”刷新中文音色列表，并选择别的声音。
-- Edge 不可用时会自动回退到 Windows 系统语音。
+- Edge 合成或音频解码偶发失败时会间隔重试一次；仍不可用时回退到 Windows 系统语音，并在控制台记录 Edge 错误详情。
 
 ### 隐私提示
 

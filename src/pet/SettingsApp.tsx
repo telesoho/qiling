@@ -1068,7 +1068,7 @@ export default function SettingsApp(): JSX.Element {
           </button>
         </div>
         <p id="voice-engine-help">
-          自动模式会优先使用 Edge 在线语音；播报文本会发送到微软语音服务。麦克风音频及其他应用数据不会发送。“试听”会用当前选择的声音读一句示例；Edge 不可用时改用 Windows 系统语音。
+          自动模式会优先使用 Edge 在线语音；播报文本会发送到微软语音服务。麦克风音频及其他应用数据不会发送。“试听”会用当前选择的声音读一句示例；Edge 合成或音频解码失败时会重试一次，仍不可用则改用 Windows 系统语音。
         </p>
         {(settings.voiceEngine === 'auto' || settings.voiceEngine === 'edge') && (
           <>

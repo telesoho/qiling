@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultPetSettings, saveQiLingSettings } from './settings'
-import { BARGE_DUCK_GAIN, captionAt, duckQiLing, fallbackToSystem, isLocalNeuralEngine, loadVoiceRoute, noteVoiceFallback, pickChineseVoice, planUtterance, restoreQiLing, schedulePcmChunk, startVoiceTest, streamSpeakResult, VOICE_TEST_LINE, voiceEngineFor, voiceEngineLabel } from './speech'
+import { BARGE_DUCK_GAIN, captionAt, duckQiLing, fallbackToSystem, isLocalNeuralEngine, loadVoiceRoute, noteVoiceFallback, pickChineseVoice, planUtterance, restoreQiLing, schedulePcmChunk, speakQiLing, startVoiceTest, streamSpeakResult, VOICE_TEST_LINE, voiceEngineFor, voiceEngineLabel } from './speech'
+
+const { emit, invoke } = vi.hoisted(() => ({ emit: vi.fn(), invoke: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke }))
+vi.mock('@tauri-apps/api/event', () => ({ emit }))
 
 describe('器灵语音', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    emit.mockReset()
+    invoke.mockReset()
   })
 
   it('speaks only a settled line, and stops when hidden or muted', () => {
@@ -35,6 +42,100 @@ describe('器灵语音', () => {
     saveQiLingSettings({ ...defaultPetSettings, voiceEngine: 'edge' })
     noteVoiceFallback()
     await expect(loadVoiceRoute()).resolves.toMatchObject({ engine: 'edge', preference: 'edge' })
+  })
+
+  it('retries Edge service and decode errors, then falls back with diagnostics', async () => {
+    const store = new Map<string, string>()
+    const sources: Array<{ onended?: () => void }> = []
+    const utterances: Array<{ onend?: () => void }> = []
+    const contexts: FakeAudioContext[] = []
+    class FakeAudioContext {
+      state = 'running'
+      currentTime = 0
+      destination = {} as AudioNode
+
+      decodeAudioData = vi.fn(async () => ({ duration: 1 } as AudioBuffer))
+
+      constructor() {
+        contexts.push(this)
+      }
+
+      createGain() {
+        return {
+          context: this,
+          gain: { value: 1, cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() },
+          connect: vi.fn(),
+        } as unknown as GainNode
+      }
+
+      createBufferSource() {
+        const source = {
+          onended: undefined as (() => void) | undefined,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+          buffer: null,
+        }
+        sources.push(source)
+        return source as unknown as AudioBufferSourceNode
+      }
+    }
+    const speak = vi.fn((utterance: { onend?: () => void }) => utterances.push(utterance))
+    const warn = vi.spyOn(console, 'warn')
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value) },
+    })
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    vi.stubGlobal('window', {
+      __TAURI_INTERNALS__: {},
+      dispatchEvent: vi.fn(),
+      setTimeout: vi.fn((callback: () => void, delay: number) => {
+        if (delay === 0) callback()
+        return 1
+      }),
+      clearTimeout: vi.fn(),
+      speechSynthesis: {
+        getVoices: () => [{ lang: 'zh-CN', name: 'Microsoft Huihui' }],
+        resume: vi.fn(),
+        cancel: vi.fn(),
+        speak,
+      },
+    })
+    saveQiLingSettings({ ...defaultPetSettings, voiceEngine: 'edge' })
+    invoke
+      .mockRejectedValueOnce(new Error('unavailable:temporary Edge service error'))
+      .mockResolvedValueOnce('AA==')
+
+    const playback = speakQiLing('需要稳定播出的台词。')
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(sources).toHaveLength(1))
+    expect(speak).not.toHaveBeenCalled()
+    sources[0].onended?.()
+    await expect(playback).resolves.toBe('finished')
+
+    invoke.mockRejectedValue(new Error('unavailable:temporary Edge service error'))
+    const fallback = speakQiLing('服务持续不可用时仍保留系统语音回退。')
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(4))
+    await vi.waitFor(() => expect(utterances).toHaveLength(1))
+    expect(warn).toHaveBeenCalledWith(
+      '这一句没合成成功，先用了系统语音。下一句会再试所选的声音。',
+      'Error: unavailable:temporary Edge service error',
+    )
+    warn.mockRestore()
+    utterances[0].onend?.()
+    await expect(fallback).resolves.toBe('finished')
+
+    contexts[0].decodeAudioData.mockRejectedValueOnce(new Error('temporary audio decode error'))
+    invoke.mockResolvedValue('AA==')
+    const recoveredDecode = speakQiLing('音频解码偶发失败时也会重试。')
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(6))
+    await vi.waitFor(() => expect(sources).toHaveLength(2))
+    sources[1].onended?.()
+    await expect(recoveredDecode).resolves.toBe('finished')
+    contexts[0].state = 'closed'
   })
 
   it('uses Edge by default and preserves explicit local and system choices', () => {
