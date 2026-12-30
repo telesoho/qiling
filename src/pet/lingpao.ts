@@ -28,6 +28,7 @@ export type LingpaoMouth =
   | 'o'
   | 'smile'
   | 'smile-wide'
+  | 'think'
 
 /**
  * `music` 表示耳机与飘动的音符；它们由角色本体一起呼吸，所以不放进 `fx`。
@@ -60,7 +61,7 @@ export interface LingpaoPose {
 const POSES: Record<PetStateId, LingpaoPose> = {
   idle: { eye: 'open', mouth: 'none', prop: 'none', fx: 'none', tilt: 0 },
   explain: { eye: 'open', mouth: 'talk', prop: 'bulb', fx: 'none', tilt: 3 },
-  think: { eye: 'lookup', mouth: 'none', prop: 'dots', fx: 'none', tilt: 5 },
+  think: { eye: 'lookup', mouth: 'think', prop: 'dots', fx: 'none', tilt: 5 },
   advantage: { eye: 'star', mouth: 'smirk', prop: 'none', fx: 'sparkles', tilt: 0 },
   disadvantage: { eye: 'worry', mouth: 'wavy', prop: 'sweat', fx: 'none', tilt: -4 },
 }

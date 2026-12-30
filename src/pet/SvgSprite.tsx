@@ -88,14 +88,7 @@ function eyeNode(eye: LingpaoEye, x: number, scale: number, key: string): ReactN
     case 'lookup':
       return (
         <g className="lp-eye" key={key}>
-          <ellipse cx={x} cy={y - 3} rx={8.2 * scale} ry={11 * scale} fill={INK} />
-          <path
-            d={`M${x - 9} ${y - 8} A9 9 0 0 0 ${x + 9} ${y - 8}`}
-            fill="none"
-            stroke={INK}
-            strokeWidth={3}
-            strokeLinecap="round"
-          />
+          <ellipse cx={x + 4} cy={y - 6} rx={8.6 * scale} ry={12.4 * scale} fill={INK} />
         </g>
       )
     case 'happy':
@@ -226,6 +219,18 @@ function mouthNode(mouth: LingpaoMouth): ReactNode {
           strokeWidth={4}
           strokeLinecap="round"
         />
+      )
+    case 'think':
+      return (
+        <g className="lp-mouth-think" transform="rotate(-24 90 174)">
+          <path
+            d="M83 178 Q90 170 97 178"
+            fill="none"
+            stroke={INK}
+            strokeWidth={3.6}
+            strokeLinecap="round"
+          />
+        </g>
       )
     default:
       return null

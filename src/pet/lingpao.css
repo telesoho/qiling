@@ -218,6 +218,17 @@
   100% { transform: scale(1.2); opacity: 0; }
 }
 
+/* 思考：普通竖椭圆已经偏到右上。眼睛在右上停一会儿，再慢慢瞟到左上停一会儿。 */
+.lingpao[data-pose-eye="lookup"] .lp-eyes:not(.cover) {
+  animation: lp-think-glance 7.2s ease-in-out infinite;
+}
+
+@keyframes lp-think-glance {
+  0%, 28% { transform: translateX(0); }
+  46%, 72% { transform: translateX(-9px); }
+  90%, 100% { transform: translateX(0); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lingpao,
   .lingpao * {
