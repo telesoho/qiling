@@ -23,6 +23,7 @@ describe('器灵语音', () => {
     })
     expect(planUtterance({ voice: true, visible: true, phase: 'ready', text: line, handled: line }).action).toBe('keep')
     expect(planUtterance({ voice: false, visible: true, phase: 'fallback', text: line, handled: '' }).action).toBe('stop')
+    expect(planUtterance({ voice: true, visible: true, phase: 'analyzing', text: '', handled: '', hold: true }).action).toBe('keep')
   })
 
   it('prefers a zh-CN system voice', () => {

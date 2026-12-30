@@ -127,13 +127,17 @@ export default function PetApp(): JSX.Element {
   const poseSrc = phaseImageUrl(activeTrack, 'idle') ?? fallbackSrc
   const speechPhaseNow = ready ? speakPhase(line.phase) : 'idle'
   const speechText = ready ? line.text : ''
+  const [queueHold, setQueueHold] = useState(false)
+  const queueHoldRef = useRef(false)
+  const sayDuringQueue = useRef(false)
   const speech = usePetSpeech({
     voice,
     visible: ready && shown,
     phase: speechPhaseNow,
     text: speechText,
+    hold: queueHold,
   })
-  const displayLine = queuedLine ?? line
+  const displayLine = queuedLine ?? (queueHold ? idleLine : line)
   const playback = playbackFor({
     voice,
     phase: displayLine.phase,
@@ -234,10 +238,18 @@ export default function PetApp(): JSX.Element {
   useEffect(() => {
     if (inTauri()) publishLine(idleLine)
     return subscribeLine((next) => {
-      setQueuedLine(null)
       lineRef.current = next
       queueContext.current.phase = next.phase
       setLine(next)
+      // 队列朗读期间，识局的思考不能把正在播的队列台词撤掉。
+      if (queuePumpRunning.current) {
+        if (next.phase === 'say') sayDuringQueue.current = true
+        return
+      }
+      // 播完后识局若仍停在思考，继续保持空闲；新的说或空闲才交还台词。
+      if (next.phase === 'thinking' && queueHoldRef.current) return
+      queueHoldRef.current = false
+      setQueueHold(false)
     })
   }, [])
 
@@ -275,7 +287,6 @@ export default function PetApp(): JSX.Element {
         current.voice &&
         current.ready &&
         current.shown &&
-        current.phase !== 'thinking' &&
         !isQiLingSpeaking()
       )
     }
@@ -295,6 +306,8 @@ export default function PetApp(): JSX.Element {
             deferredQueueItem.current = queued
             break
           }
+          queueHoldRef.current = true
+          setQueueHold(true)
           setQueuedLine({ phase: 'say', text: queued.text, mood: queued.mood })
           await speakQiLing(queued.text)
           setQueuedLine(null)
@@ -302,6 +315,12 @@ export default function PetApp(): JSX.Element {
       } catch (error) {
         console.warn('语音队列播放失败', String(error))
       } finally {
+        // 队列播完后先回到空闲。识局若还停在思考，不能把刚播完的队列盖回去。
+        if (sayDuringQueue.current) {
+          sayDuringQueue.current = false
+          queueHoldRef.current = false
+          setQueueHold(false)
+        }
         queuePumpRunning.current = false
         if (queueWakeRevision.current !== wakeRevision) {
           setQueueRevision((revision) => revision + 1)

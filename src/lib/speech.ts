@@ -29,8 +29,11 @@ export function planUtterance(input: {
   phase: QiLingPhase
   text: string
   handled: string
+  /** 队列正在朗读时，底下的思考或旧台词不能把这句掐掉。 */
+  hold?: boolean
 }): { action: 'speak' | 'stop' | 'keep'; line: string } {
   const line = input.text.trim()
+  if (input.hold) return { action: 'keep', line }
   const settled = input.phase === 'ready' || input.phase === 'fallback'
   if (!input.voice || !input.visible || !settled || !line) return { action: 'stop', line: '' }
   if (input.handled === line) return { action: 'keep', line }
@@ -1223,6 +1226,7 @@ export function usePetSpeech(input: {
   visible: boolean
   phase: QiLingPhase
   text: string
+  hold?: boolean
 }): {
   speaking: boolean
   caption: string
@@ -1257,6 +1261,7 @@ export function usePetSpeech(input: {
       phase: input.phase,
       text: input.text,
       handled: handled.current,
+      hold: input.hold,
     })
     if (plan.action === 'speak') {
       handled.current = plan.line
@@ -1273,7 +1278,7 @@ export function usePetSpeech(input: {
       // Dev Strict Mode replays effects. Drop the claim so the replay can speak.
       if (plan.action === 'speak') handled.current = ''
     }
-  }, [input.voice, input.visible, input.phase, input.text])
+  }, [input.voice, input.visible, input.phase, input.text, input.hold])
 
   useEffect(() => () => stopQiLing(), [])
 
