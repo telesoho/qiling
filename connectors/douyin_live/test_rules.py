@@ -2,7 +2,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rules import acceptable, load_config, parse_message, render, say_payload, save_config
+from rules import (
+    MAX_SAY_HISTORY,
+    acceptable,
+    config_from_dict,
+    load_config,
+    parse_message,
+    record_say_history,
+    remove_say_history,
+    render,
+    say_payload,
+    save_config,
+)
 
 
 class ParseTests(unittest.TestCase):
@@ -54,6 +65,8 @@ class RuleTests(unittest.TestCase):
         config = load_config(None)
         config.room = "123"
         config.rules["enter"].speak = True
+        config.rules["gift"].templates = ["谢谢{name}", "欢迎{name}"]
+        config.say_history = [{"text": "欢迎回来", "mood": "up"}]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
             save_config(path, config)
@@ -61,6 +74,36 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(loaded.room, "123")
         self.assertTrue(loaded.rules["enter"].speak)
         self.assertEqual(loaded.rules["gift"].priority, 0)
+        self.assertEqual(loaded.rules["gift"].templates, ["谢谢{name}", "欢迎{name}"])
+        self.assertEqual(loaded.say_history, [{"text": "欢迎回来", "mood": "up"}])
+
+    def test_say_history_is_recent_unique_and_limited(self):
+        config = load_config(None)
+        for index in range(MAX_SAY_HISTORY + 1):
+            record_say_history(config, f"播报{index}", "neutral")
+        record_say_history(config, "播报10", "neutral")
+        self.assertEqual(len(config.say_history), MAX_SAY_HISTORY)
+        self.assertEqual(config.say_history[0], {"text": "播报10", "mood": "neutral"})
+        self.assertEqual(len({entry["text"] for entry in config.say_history}), MAX_SAY_HISTORY)
+
+    def test_remove_say_history_removes_matching_entry_only(self):
+        config = load_config(None)
+        config.say_history = [
+            {"text": "保留", "mood": "neutral"},
+            {"text": "删除", "mood": "up"},
+        ]
+        self.assertTrue(remove_say_history(config, "删除", "up"))
+        self.assertEqual(config.say_history, [{"text": "保留", "mood": "neutral"}])
+        self.assertFalse(remove_say_history(config, "不存在", "up"))
+
+    def test_legacy_single_template_config_is_supported(self):
+        migrated = config_from_dict({"rules": {"gift": {"template": "欢迎{name}"}}})
+        self.assertEqual(migrated.rules["gift"].templates, ["欢迎{name}"])
+        self.assertEqual(load_config(None).rules["gift"].templates, ["谢谢{name}的{count}个{gift}"])
+
+    def test_empty_template_list_stays_empty(self):
+        migrated = config_from_dict({"rules": {"gift": {"templates": []}}})
+        self.assertEqual(migrated.rules["gift"].templates, [])
 
     def test_say_payload_clips_text(self):
         body = say_payload("啊" * 500, "up")

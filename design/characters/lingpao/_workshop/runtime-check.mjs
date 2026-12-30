@@ -1,7 +1,7 @@
 // Runtime check for 灵泡: screenshots + motion assertions against the live preview.
 //
 // Prerequisites:
-//   1. `npm run dev` (Vite on http://localhost:1421)
+//   1. `npm run dev` (Vite on http://localhost:5421)
 //   2. headless Chrome with CDP on 9223:
 //      chrome --headless=new --remote-debugging-port=9223 \
 //        --user-data-dir=%TEMP%\qiling-chrome --autoplay-policy=no-user-gesture-required about:blank
@@ -12,7 +12,7 @@ import fs from 'node:fs'
 
 const outDir = process.argv[2] || '.'
 const CDP = 'http://127.0.0.1:9223'
-const APP = 'http://localhost:1421/?pet=1'
+const APP = 'http://localhost:5421/?pet=1'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const targets = await (await fetch(`${CDP}/json`)).json()

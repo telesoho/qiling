@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from rules import Event, Rule, acceptable, render
+from rules import Event, Rule, acceptable, choose_template, render
 
 
 def speech_seconds(text: str) -> float:
@@ -47,7 +47,9 @@ class SpeechQueue:
         self.last_audience = now
         if not rule.speak or not acceptable(event, rule):
             return False
-        text = render(rule.template, event).strip()
+        if not rule.templates:
+            return False
+        text = render(choose_template(rule.templates), event).strip()
         if not text:
             return False
         key = f"{event.kind}:{event.name}"

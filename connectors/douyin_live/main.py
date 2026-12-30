@@ -22,6 +22,7 @@ class Bridge:
         self.post = post
         self.clock = clock or time.monotonic
         self.lock = threading.Lock()
+        self.speech_lock = threading.Lock()
         now = self.clock()
         self.config = config
         self.queue = SpeechQueue(
@@ -53,18 +54,29 @@ class Bridge:
             self.queue.offer(event, rule, self.clock())
 
     def tick(self) -> None:
-        with self.lock:
-            item = self.queue.ready(self.clock())
-            url = self.config.qiling_say
-        if item is None:
-            return
-        text, mood = item
-        if not self.post(url, say_payload(text, mood)):
+        with self.speech_lock:
             with self.lock:
-                self.queue.push_front(text, mood)
-            return
-        with self.lock:
-            self.queue.mark_spoken(self.clock(), text)
+                item = self.queue.ready(self.clock())
+                url = self.config.qiling_say
+            if item is None:
+                return
+            text, mood = item
+            if not self.post(url, say_payload(text, mood)):
+                with self.lock:
+                    self.queue.push_front(text, mood)
+                return
+            with self.lock:
+                self.queue.mark_spoken(self.clock(), text)
+
+    def say_now(self, text: str, mood: str) -> bool:
+        with self.speech_lock:
+            with self.lock:
+                url = self.config.qiling_say
+            if not self.post(url, say_payload(text, mood)):
+                return False
+            with self.lock:
+                self.queue.mark_spoken(self.clock(), text)
+            return True
 
 
 def http_post(url: str, body: dict) -> bool:
@@ -139,7 +151,7 @@ def main() -> None:
         shutil.copyfile(HERE / "config.example.json", args.config)
     config = load_config(args.config)
     bridge = Bridge(config, post=http_post)
-    holder = {"config": config, "on_save": bridge.replace_config}
+    holder = {"config": config, "on_save": bridge.replace_config, "on_say": bridge.say_now}
     start_ui(args.config, holder, bridge.lock)
     stop = threading.Event()
     threading.Thread(target=serve_ws, args=(bridge, stop), daemon=True).start()

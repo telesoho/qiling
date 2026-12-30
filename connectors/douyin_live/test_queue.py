@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from queue import SpeechQueue
 from rules import default_config, parse_message
@@ -25,6 +26,13 @@ class QueueTests(unittest.TestCase):
         self.queue.offer(gift("g1"), self.rules["gift"], now=11)
         first = self.queue.ready(11)
         self.assertIn("玫瑰", first[0])
+
+    def test_random_template_is_used_for_message(self):
+        self.rules["gift"].templates = ["模板一：{name}", "模板二：{gift}"]
+        with patch("rules.random.choice", return_value=self.rules["gift"].templates[1]) as choose:
+            self.queue.offer(gift("g1"), self.rules["gift"], now=1)
+        self.assertEqual(self.queue.ready(1)[0], "模板二：玫瑰")
+        choose.assert_called_once_with(self.rules["gift"].templates)
 
     def test_duplicate_and_cooldown(self):
         event = chat("c1", "怎么买呀")
@@ -99,6 +107,24 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(spoken[0][0], config.qiling_say)
         self.assertEqual(spoken[0][1]["text"], "谢谢小明的2个玫瑰")
         self.assertEqual(spoken[0][1]["mood"], "up")
+
+    def test_manual_say_bypasses_connector_queue(self):
+        from main import Bridge
+
+        config = default_config()
+        spoken = []
+        bridge = Bridge(config, post=lambda url, body: spoken.append((url, body)) or True, clock=lambda: 10)
+        bridge.handle_payload(
+            {"method": "WebcastGiftMessage", "msg_id": "g", "user": {"nickname": "小明"}, "gift": {"name": "玫瑰"}}
+        )
+        self.assertEqual(len(bridge.queue.items), 1)
+
+        self.assertTrue(bridge.say_now("临时播报", "down"))
+
+        self.assertEqual(len(bridge.queue.items), 1)
+        self.assertEqual(spoken[0][1]["text"], "临时播报")
+        self.assertEqual(spoken[0][1]["mood"], "down")
+        self.assertIsNone(bridge.queue.ready(10))
 
     def test_status_does_not_promote(self):
         from main import Bridge

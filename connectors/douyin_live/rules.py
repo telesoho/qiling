@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import random
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -13,6 +14,7 @@ METHODS = {
 }
 NOISE = {"666", "来了", "哈哈", "哈哈哈", "哈", "1", "2", "6"}
 MOODS = {"neutral", "up", "down"}
+MAX_SAY_HISTORY = 20
 
 
 @dataclass(frozen=True)
@@ -30,7 +32,7 @@ class Rule:
     speak: bool
     priority: int
     cooldown_sec: float
-    template: str
+    templates: list[str]
     min_chars: int = 0
     mood: str = "neutral"
 
@@ -47,6 +49,7 @@ class Config:
     max_queue: int = 8
     promos: list[str] = field(default_factory=list)
     rules: dict[str, Rule] = field(default_factory=dict)
+    say_history: list[dict[str, str]] = field(default_factory=list)
 
 
 def default_config() -> Config:
@@ -57,11 +60,11 @@ def default_config() -> Config:
             "觉得有用就点个赞",
         ],
         rules={
-            "gift": Rule(True, 0, 20, "谢谢{name}的{count}个{gift}", 0, "up"),
-            "follow": Rule(True, 1, 86400, "感谢{name}关注", 0, "up"),
-            "chat": Rule(True, 2, 8, "{name}说：{text}。收到啦。", 4, "neutral"),
-            "enter": Rule(False, 3, 300, "{name}来了", 0, "neutral"),
-            "like": Rule(False, 4, 60, "{name}点了赞", 0, "neutral"),
+            "gift": Rule(True, 0, 20, ["谢谢{name}的{count}个{gift}"], 0, "up"),
+            "follow": Rule(True, 1, 86400, ["感谢{name}关注"], 0, "up"),
+            "chat": Rule(True, 2, 8, ["{name}说：{text}。收到啦。"], 4, "neutral"),
+            "enter": Rule(False, 3, 300, ["{name}来了"], 0, "neutral"),
+            "like": Rule(False, 4, 60, ["{name}点了赞"], 0, "neutral"),
         },
     )
 
@@ -96,6 +99,10 @@ def render(template: str, event: Event) -> str:
     return template.format(name=event.name, text=event.text, gift=event.gift, count=event.count)
 
 
+def choose_template(templates: list[str]) -> str:
+    return random.choice(templates)
+
+
 def acceptable(event: Event, rule: Rule) -> bool:
     if event.kind != "chat":
         return True
@@ -114,13 +121,34 @@ def say_payload(text: str, mood: str) -> dict:
     }
 
 
+def record_say_history(config: Config, text: str, mood: str) -> None:
+    entry = {"text": text, "mood": mood}
+    recent = [item for item in config.say_history if item != entry]
+    config.say_history = [entry, *recent[: MAX_SAY_HISTORY - 1]]
+
+
+def remove_say_history(config: Config, text: str, mood: str) -> bool:
+    entry = {"text": text, "mood": mood}
+    remaining = [item for item in config.say_history if item != entry]
+    if len(remaining) == len(config.say_history):
+        return False
+    config.say_history = remaining
+    return True
+
+
 def _rule_from(value: dict, base: Rule) -> Rule:
     mood = value.get("mood", base.mood)
+    configured_templates = value.get("templates")
+    if isinstance(configured_templates, list):
+        templates = [str(template).strip() for template in configured_templates if str(template).strip()]
+    else:
+        legacy_template = value.get("template")
+        templates = [str(legacy_template).strip()] if legacy_template and str(legacy_template).strip() else list(base.templates)
     return Rule(
         speak=bool(value["speak"]) if "speak" in value else base.speak,
         priority=int(value.get("priority", base.priority)),
         cooldown_sec=float(value.get("cooldown_sec", base.cooldown_sec)),
-        template=str(value["template"]) if "template" in value else base.template,
+        templates=templates,
         min_chars=int(value.get("min_chars", base.min_chars)),
         mood=mood if mood in MOODS else "neutral",
     )
@@ -136,6 +164,16 @@ def config_from_dict(data: dict) -> Config:
     if not isinstance(promos, list):
         promos = base.promos
     promos = [str(line).strip() for line in promos if str(line).strip()]
+    raw_history = data.get("say_history", [])
+    say_history = []
+    if isinstance(raw_history, list):
+        for item in raw_history:
+            if not isinstance(item, dict):
+                continue
+            text = item.get("text")
+            mood = item.get("mood")
+            if isinstance(text, str) and isinstance(mood, str) and text.strip() and mood in MOODS and len(text.strip()) <= 400:
+                say_history.append({"text": text.strip(), "mood": mood})
     return Config(
         douyin_ws_base=str(data.get("douyin_ws_base") or base.douyin_ws_base),
         room=str(data.get("room") or "").strip(),
@@ -147,6 +185,7 @@ def config_from_dict(data: dict) -> Config:
         max_queue=int(data.get("max_queue", base.max_queue)),
         promos=promos,
         rules=rules,
+        say_history=say_history[:MAX_SAY_HISTORY],
     )
 
 

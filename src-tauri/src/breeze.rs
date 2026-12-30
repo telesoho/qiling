@@ -5,6 +5,7 @@ use std::time::Duration;
 use base64::Engine;
 use tauri::ipc::Channel;
 
+use crate::breeze_liked::{CapturedClip, LatestClip};
 use crate::cosyvoice::VoiceChunk;
 use crate::voice;
 
@@ -15,6 +16,8 @@ const SYNTH_TIMEOUT: Duration = Duration::from_secs(180);
 pub struct VoiceHost {
     endpoint: Result<String, String>,
     generation: AtomicU64,
+    /// Last completed Breeze utterance, so the user can keep a voice they liked.
+    latest: LatestClip,
 }
 
 impl VoiceHost {
@@ -22,6 +25,7 @@ impl VoiceHost {
         Self {
             endpoint: voice::configured_breeze_url(),
             generation: AtomicU64::new(1),
+            latest: LatestClip::default(),
         }
     }
 
@@ -48,6 +52,22 @@ impl VoiceHost {
         }
     }
 
+    pub fn endpoint(&self) -> Result<String, String> {
+        self.endpoint.clone()
+    }
+
+    pub fn latest(&self) -> &LatestClip {
+        &self.latest
+    }
+
+    fn remember(&self, text: &str, sample_rate: u32, pcm: Vec<u8>) {
+        self.latest.remember(CapturedClip {
+            text: text.to_string(),
+            sample_rate,
+            pcm,
+        });
+    }
+
     pub fn cancel(&self) {
         let next = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let Ok(url) = &self.endpoint else {
@@ -63,6 +83,21 @@ impl VoiceHost {
     }
 
     pub fn synthesize(&self, text: &str, on_chunk: Channel<VoiceChunk>) -> Result<u32, String> {
+        let mut captured = CapturedAudio::default();
+        let result = self.synthesize_capturing(text, on_chunk, &mut captured);
+        // Only a synthesis that ran to the end is a faithful copy of `text`.
+        if result.is_ok() && captured.complete {
+            self.remember(text.trim(), captured.sample_rate, captured.pcm);
+        }
+        result
+    }
+
+    fn synthesize_capturing(
+        &self,
+        text: &str,
+        on_chunk: Channel<VoiceChunk>,
+        captured: &mut CapturedAudio,
+    ) -> Result<u32, String> {
         let line = text.trim();
         if line.is_empty() {
             return Err("failed:empty".into());
@@ -82,7 +117,7 @@ impl VoiceHost {
             return Err("cancelled".into());
         }
         match response {
-            Ok(resp) => self.read_audio(resp, epoch, &on_chunk),
+            Ok(resp) => self.read_audio(resp, epoch, &on_chunk, captured),
             Err(ureq::Error::Status(409, _)) => Err("cancelled".into()),
             Err(ureq::Error::Status(code, resp)) => {
                 let body = resp.into_string().unwrap_or_default();
@@ -99,13 +134,14 @@ impl VoiceHost {
         resp: ureq::Response,
         epoch: u64,
         on_chunk: &Channel<VoiceChunk>,
+        captured: &mut CapturedAudio,
     ) -> Result<u32, String> {
         let content_type = resp
             .header("Content-Type")
             .unwrap_or("")
             .to_ascii_lowercase();
         if content_type.contains("audio/wav") {
-            return self.emit_wav(resp, epoch, on_chunk);
+            return self.emit_wav(resp, epoch, on_chunk, captured);
         }
         let sample_rate = resp
             .header("X-Sample-Rate")
@@ -127,7 +163,7 @@ impl VoiceHost {
                 Ok(0) => break,
                 Ok(n) => {
                     if let Err(err) =
-                        self.emit_frames(parser.push(&buf[..n]), sample_rate, on_chunk, &mut sent)
+                        self.emit_frames(parser.push(&buf[..n]), sample_rate, on_chunk, &mut sent, captured)
                     {
                         return if sent > 0 { Ok(sent) } else { Err(err) };
                     }
@@ -142,7 +178,7 @@ impl VoiceHost {
             }
         }
         if let Some(frame) = parser.finish() {
-            if let Err(err) = self.emit_frames(vec![frame], sample_rate, on_chunk, &mut sent) {
+            if let Err(err) = self.emit_frames(vec![frame], sample_rate, on_chunk, &mut sent, captured) {
                 return if sent > 0 { Ok(sent) } else { Err(err) };
             }
         }
@@ -154,6 +190,7 @@ impl VoiceHost {
             };
         }
         if sent > 0 {
+            captured.complete = !captured.failed;
             Ok(sent)
         } else {
             Err("failed:Breeze 没有返回音频".into())
@@ -165,6 +202,7 @@ impl VoiceHost {
         resp: ureq::Response,
         epoch: u64,
         on_chunk: &Channel<VoiceChunk>,
+        captured: &mut CapturedAudio,
     ) -> Result<u32, String> {
         let mut bytes = Vec::new();
         resp.into_reader()
@@ -181,6 +219,9 @@ impl VoiceHost {
             return Err("failed:Breeze 没有返回音频".into());
         }
         send_pcm(on_chunk, sample_rate, &pcm)?;
+        captured.sample_rate = sample_rate;
+        captured.pcm = pcm;
+        captured.complete = true;
         Ok(1)
     }
 
@@ -190,6 +231,7 @@ impl VoiceHost {
         sample_rate: u32,
         on_chunk: &Channel<VoiceChunk>,
         sent: &mut u32,
+        captured: &mut CapturedAudio,
     ) -> Result<(), String> {
         for frame in frames {
             match frame {
@@ -199,9 +241,14 @@ impl VoiceHost {
                     }
                     send_pcm(on_chunk, sample_rate, &pcm)?;
                     *sent += 1;
+                    if captured.pcm.is_empty() {
+                        captured.sample_rate = sample_rate;
+                    }
+                    captured.pcm.extend_from_slice(&pcm);
                 }
                 voice::StreamFrame::End => {}
                 voice::StreamFrame::Status(text) => {
+                    captured.failed = true;
                     if *sent > 0 {
                         return Ok(());
                     }
@@ -214,6 +261,14 @@ impl VoiceHost {
         }
         Ok(())
     }
+}
+
+#[derive(Default)]
+struct CapturedAudio {
+    sample_rate: u32,
+    pcm: Vec<u8>,
+    failed: bool,
+    complete: bool,
 }
 
 fn send_pcm(on_chunk: &Channel<VoiceChunk>, sample_rate: u32, pcm: &[u8]) -> Result<(), String> {
@@ -232,4 +287,4 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .timeout_read(timeout)
         .timeout_write(Duration::from_secs(10))
         .build()
-}
+}

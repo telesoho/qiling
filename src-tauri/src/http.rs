@@ -18,7 +18,7 @@ use crate::spirit::{handle_websocket, PairingManager, ProtocolEventEmitter};
 pub const DEFAULT_PORT: u16 = 8766;
 const ALLOWED_ORIGINS: [&str; 7] = [
     "http://localhost:1420",
-    "http://localhost:1421",
+    "http://localhost:5421",
     // 识局 Vite 开发服（见 siju/vite.config.ts）
     "http://localhost:5173",
     "http://127.0.0.1:5173",

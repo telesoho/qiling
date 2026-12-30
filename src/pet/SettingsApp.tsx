@@ -32,6 +32,35 @@ import { loadMusicSenseStatus } from './useMusicSense'
 import { useMusicPlayer } from './useMusicPlayer'
 import { inTauri } from './sync'
 
+interface BreezeLatest {
+  available: boolean
+  text: string
+  seconds: number
+  tooShort: boolean
+}
+
+interface BreezeKeptClip {
+  id: string
+  text: string
+  seconds: number
+  tooShort: boolean
+  savedAtMs: number
+  registeredAs: string | null
+  wavPath: string
+  textPath: string
+}
+
+interface BreezeLikedVoices {
+  latest: BreezeLatest
+  kept: BreezeKeptClip[]
+  keptDir: string
+  defaultVoice: string | null
+}
+
+function likedSeconds(seconds: number): string {
+  return `${seconds.toFixed(1)} 秒`
+}
+
 interface ClientInfo {
   id: string
   name: string
@@ -328,12 +357,27 @@ export default function SettingsApp(): JSX.Element {
   const [edgeVoices, setEdgeVoices] = useState<EdgeVoiceOption[]>([])
   const [loadingEdgeVoices, setLoadingEdgeVoices] = useState(false)
   const [edgeVoiceError, setEdgeVoiceError] = useState('')
+  const [likedVoices, setLikedVoices] = useState<BreezeLikedVoices | null>(null)
+  const [likedStatus, setLikedStatus] = useState('')
+  const [likedBusy, setLikedBusy] = useState('')
   const [characterView, setCharacterView] = useState<PacksView | null>(null)
   const [characterError, setCharacterError] = useState('')
   const [musicStatus, setMusicStatus] = useState<MusicSenseStatus | null>(null)
   const [musicStatusError, setMusicStatusError] = useState('')
 
   useEffect(() => watchQiLingSettings(setSettings), [])
+  useEffect(() => {
+    if (!inTauri()) return
+    const refresh = () => {
+      invoke<BreezeLikedVoices>('qiling_breeze_liked_voices')
+        .then(setLikedVoices)
+        .catch((reason: unknown) => setLikedStatus(`无法读取保存的 Breeze 声音：${String(reason)}`))
+    }
+    refresh()
+    // The pet keeps talking while this window is open; refresh when the user comes back.
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [])
   useEffect(() => setWakeWordDraft(settings.wakeWord), [settings.wakeWord])
 
   useEffect(() => {
@@ -629,6 +673,55 @@ export default function SettingsApp(): JSX.Element {
       setModelListError(modelListErrorMessage(reason))
     } finally {
       if (modelRequest.current === request) setLoadingModels(false)
+    }
+  }
+
+  async function refreshLikedVoices() {
+    if (!inTauri()) return
+    try {
+      setLikedVoices(await invoke<BreezeLikedVoices>('qiling_breeze_liked_voices'))
+    } catch (reason) {
+      setLikedStatus(`无法读取保存的 Breeze 声音：${String(reason)}`)
+    }
+  }
+
+  async function keepLatestBreezeVoice() {
+    setLikedBusy('keep')
+    try {
+      const result = await invoke<{ message: string }>('qiling_breeze_keep_latest')
+      setLikedStatus(result.message)
+    } catch (reason) {
+      setLikedStatus(String(reason))
+    } finally {
+      setLikedBusy('')
+      await refreshLikedVoices()
+    }
+  }
+
+  async function registerKeptBreezeVoice(id: string) {
+    setLikedBusy(id)
+    setLikedStatus('正在注册到 Breeze…')
+    try {
+      const result = await invoke<{ message: string }>('qiling_breeze_register_kept', { id })
+      setLikedStatus(result.message)
+    } catch (reason) {
+      setLikedStatus(`注册没有成功：${String(reason)}`)
+    } finally {
+      setLikedBusy('')
+      await refreshLikedVoices()
+    }
+  }
+
+  async function deleteKeptBreezeVoice(id: string) {
+    setLikedBusy(id)
+    try {
+      await invoke('qiling_breeze_delete_kept', { id })
+      setLikedStatus('已删除这段保存的声音。已经注册到 Breeze 的音色不受影响。')
+    } catch (reason) {
+      setLikedStatus(`删除失败：${String(reason)}`)
+    } finally {
+      setLikedBusy('')
+      await refreshLikedVoices()
     }
   }
 
@@ -1104,6 +1197,66 @@ export default function SettingsApp(): JSX.Element {
             {voiceTestStatus}
           </p>
         )}
+        <h3>喜欢的 Breeze 声音</h3>
+        <p>
+          器灵用本机 Breeze 说完一句后，会记住最近这一句的声音和原文。听到喜欢的声音，点“保存刚才的声音”。保存后点“注册并设为默认”，这段声音会成为 Breeze 的固定音色，之后的播报都按它来克隆。只记录 Breeze 合成的声音，系统语音和 Edge 语音不会记录。
+        </p>
+        <p role="status" aria-live="polite">
+          {!likedVoices || !likedVoices.latest.available
+            ? '刚才的 Breeze 语音：（还没有。先让器灵用本机 Breeze 说一句）'
+            : `刚才的 Breeze 语音：“${likedVoices.latest.text}”（${likedSeconds(likedVoices.latest.seconds)}）`}
+          {likedVoices?.latest.available && likedVoices.latest.tooShort
+            ? '。这句不到 2.5 秒，保存后可能太短，注册不上或克隆效果不好。'
+            : ''}
+        </p>
+        <div className="voice-engine-controls">
+          <button
+            type="button"
+            onClick={() => void keepLatestBreezeVoice()}
+            disabled={!inTauri() || likedBusy !== '' || !likedVoices?.latest.available}
+          >
+            {likedBusy === 'keep' ? '正在保存…' : '保存刚才的声音'}
+          </button>
+          <button type="button" onClick={() => void refreshLikedVoices()} disabled={!inTauri() || likedBusy !== ''}>
+            刷新
+          </button>
+        </div>
+        {likedVoices && likedVoices.kept.length > 0 && (
+          <ul className="breeze-liked-list">
+            {likedVoices.kept.map((clip) => {
+              const isDefault = !!clip.registeredAs && clip.registeredAs === likedVoices.defaultVoice
+              return (
+                <li key={clip.id}>
+                  <span>
+                    “{clip.text}”（{likedSeconds(clip.seconds)}）
+                    {clip.tooShort ? ' · 偏短' : ''}
+                    {clip.registeredAs ? ` · 已注册为 ${clip.registeredAs}` : ''}
+                    {isDefault ? ' · 当前默认' : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void registerKeptBreezeVoice(clip.id)}
+                    disabled={likedBusy !== '' || isDefault}
+                  >
+                    {likedBusy === clip.id ? '处理中…' : clip.registeredAs ? '设为默认' : '注册并设为默认'}
+                  </button>
+                  <button type="button" onClick={() => void deleteKeptBreezeVoice(clip.id)} disabled={likedBusy !== ''}>
+                    删除
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        {likedStatus && (
+          <p className="settings-status" role="status" aria-live="polite">
+            {likedStatus}
+          </p>
+        )}
+        <p>
+          保存的音频和原文在 {likedVoices?.keptDir || '%APPDATA%\\com.qiling.pet\\breeze\\kept'}。Breeze 没开时也能保存，等它启动后再注册。
+          {likedVoices?.defaultVoice ? `Breeze 当前默认音色：${likedVoices.defaultVoice}。` : ''}
+        </p>
         <label>
           <input
             type="checkbox"

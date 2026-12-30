@@ -64,7 +64,7 @@ npm run tauri dev
 
 ### 浏览器预览
 
-- 预览地址：`http://localhost:1421/?pet=1`
+- 预览地址：`http://localhost:5421/?pet=1`
 - 例如：
   - `&phase=say&mood=up&text=这步不错`：查看说话状态
   - `&track=shiju-butterfly`：锁定某一条运行时轨道（仅位图角色）
