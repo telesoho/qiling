@@ -253,6 +253,11 @@ fn qiling_music_open(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn qiling_playlists_open(app: AppHandle) -> Result<(), String> {
+    open_playlists(&app)
+}
+
+#[tauri::command]
 async fn qiling_music_pick_files(app: AppHandle) -> Result<Vec<String>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let mut dialog = app
@@ -261,6 +266,7 @@ async fn qiling_music_pick_files(app: AppHandle) -> Result<Vec<String>, String> 
         .add_filter("音频文件", music_library::supported_extensions());
     if let Some(window) = app
         .get_webview_window("music")
+        .or_else(|| app.get_webview_window("playlists"))
         .or_else(|| app.get_webview_window("settings"))
         .or_else(|| app.get_webview_window("pet"))
     {
@@ -1146,7 +1152,7 @@ fn open_pet_packs(app: &AppHandle) -> Result<(), String> {
         window.set_focus().map_err(|err| err.to_string())?;
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, "packs", WebviewUrl::App("index.html".into()))
+    WebviewWindowBuilder::new(app, "packs", WebviewUrl::App("index.html#packs".into()))
         .title("器灵 · 角色资源包")
         .inner_size(720.0, 780.0)
         .min_inner_size(560.0, 620.0)
@@ -1175,7 +1181,7 @@ fn open_settings(app: &AppHandle) -> Result<(), String> {
         window.set_focus().map_err(|err| err.to_string())?;
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html".into()))
+    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html#settings".into()))
         .title("设定")
         .inner_size(460.0, 580.0)
         .resizable(false)
@@ -1201,8 +1207,35 @@ fn open_music(app: &AppHandle) -> Result<(), String> {
         window.set_focus().map_err(|err| err.to_string())?;
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, "music", WebviewUrl::App("index.html".into()))
+    WebviewWindowBuilder::new(app, "music", WebviewUrl::App("index.html#music".into()))
         .title("器灵 · 曲库")
+        .inner_size(720.0, 720.0)
+        .min_inner_size(600.0, 480.0)
+        .resizable(true)
+        .maximizable(false)
+        .minimizable(true)
+        .closable(true)
+        .focused(true)
+        .decorations(true)
+        .always_on_top(false)
+        .skip_taskbar(false)
+        .transparent(false)
+        .visible(true)
+        .center()
+        .build()
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn open_playlists(app: &AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("playlists") {
+        let _ = window.unminimize();
+        window.show().map_err(|err| err.to_string())?;
+        window.set_focus().map_err(|err| err.to_string())?;
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, "playlists", WebviewUrl::App("index.html#playlists".into()))
+        .title("器灵 · 播放列表")
         .inner_size(720.0, 780.0)
         .min_inner_size(600.0, 560.0)
         .resizable(true)
@@ -1225,6 +1258,8 @@ fn open_music(app: &AppHandle) -> Result<(), String> {
 fn pet_menu(app: AppHandle) -> Result<(), String> {
     let music = MenuItem::with_id(&app, "music", "曲库…", true, None::<&str>)
         .map_err(|err| err.to_string())?;
+    let playlists = MenuItem::with_id(&app, "playlists", "播放列表…", true, None::<&str>)
+        .map_err(|err| err.to_string())?;
     let packs = MenuItem::with_id(&app, "packs", "角色资源包…", true, None::<&str>)
         .map_err(|err| err.to_string())?;
     let settings = MenuItem::with_id(&app, "settings", "设定", true, None::<&str>)
@@ -1232,7 +1267,7 @@ fn pet_menu(app: AppHandle) -> Result<(), String> {
     let quit = MenuItem::with_id(&app, "quit", "退出", true, None::<&str>)
         .map_err(|err| err.to_string())?;
     let separator = PredefinedMenuItem::separator(&app).map_err(|err| err.to_string())?;
-    let menu = Menu::with_items(&app, &[&music, &packs, &settings, &separator, &quit])
+    let menu = Menu::with_items(&app, &[&music, &playlists, &packs, &settings, &separator, &quit])
         .map_err(|err| err.to_string())?;
     let pet = app.get_webview_window("pet").ok_or("没有器灵窗口")?;
     pet.popup_menu(&menu).map_err(|err| err.to_string())
@@ -1258,10 +1293,11 @@ fn tray_menu(app: &AppHandle, visible: bool) -> tauri::Result<Menu<tauri::Wry>> 
     )?;
     let settings = MenuItem::with_id(app, "tray-settings", "设定…", true, None::<&str>)?;
     let music = MenuItem::with_id(app, "tray-music", "曲库…", true, None::<&str>)?;
+    let playlists = MenuItem::with_id(app, "tray-playlists", "播放列表…", true, None::<&str>)?;
     let packs = MenuItem::with_id(app, "tray-packs", "角色资源包…", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "tray-quit", "退出器灵", true, None::<&str>)?;
-    Menu::with_items(app, &[&toggle, &settings, &music, &packs, &separator, &quit])
+    Menu::with_items(app, &[&toggle, &settings, &music, &playlists, &packs, &separator, &quit])
 }
 
 /// Keep the tray menu label and tooltip in step with the pet window.
@@ -1303,6 +1339,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "tray-music" => {
                 let _ = open_music(app);
+            }
+            "tray-playlists" => {
+                let _ = open_playlists(app);
             }
             "tray-packs" => {
                 let _ = open_pet_packs(app);
@@ -1436,6 +1475,8 @@ fn main() {
                 let _ = open_settings(app);
             } else if event.id() == "music" {
                 let _ = open_music(app);
+            } else if event.id() == "playlists" {
+                let _ = open_playlists(app);
             } else if event.id() == "packs" {
                 let _ = open_pet_packs(app);
             } else if event.id() == "quit" {
@@ -1458,6 +1499,7 @@ fn main() {
             qiling_music_sense_status,
             qiling_music_sense_configure,
             qiling_music_open,
+            qiling_playlists_open,
             qiling_music_pick_files,
             qiling_music_library_get,
             qiling_music_library_add_local,

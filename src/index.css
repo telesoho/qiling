@@ -1026,6 +1026,71 @@ html.pet-window #root {
   list-style: none;
 }
 
+.music-playlist-list-add {
+  display: flex;
+  align-items: center;
+}
+
+.music-playlist-add {
+  min-width: 2.25rem;
+  padding: 6px 10px;
+  font-size: 18px;
+  line-height: 1;
+  font-weight: 600;
+}
+
+.music-playlist-create-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.music-playlist-create-inline input {
+  min-width: 120px;
+  max-width: 200px;
+}
+
+.music-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgb(40 32 24 / 25%);
+}
+
+.music-inline-dialog {
+  width: min(100%, 320px);
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #e8d8c8;
+  border-radius: 8px;
+  background: #fffaf5;
+  box-shadow: 0 8px 24px rgb(40 32 24 / 12%);
+}
+
+.music-inline-dialog-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.music-inline-dialog-label input {
+  font-weight: 400;
+}
+
+.music-inline-dialog-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+
 .music-playlist-list button.is-active {
   border-color: #c89a6c;
   background: #fdf3e8;
@@ -1116,6 +1181,15 @@ html.pet-window #root {
   color: #a12a1f;
 }
 
+.music-track-play {
+  flex: none;
+  align-self: center;
+  width: 2rem;
+  padding: 4px 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
 .music-track-remove {
   flex: none;
   align-self: center;
@@ -1165,4 +1239,97 @@ html.pet-window #root {
   border-radius: 7px;
   background: #f3e8dc;
   color: #594635 !important;
+}
+
+.music-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #2c5f8a;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+.music-track.is-picked {
+  outline: 1px solid #c9a67a;
+  outline-offset: -1px;
+}
+
+.music-context-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 180px;
+  max-width: 280px;
+  padding: 6px 0;
+  border: 1px solid #e0d0c0;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgb(60 40 20 / 12%);
+}
+
+.music-context-heading {
+  margin: 0 12px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6a5848;
+}
+
+.music-context-empty {
+  margin: 4px 12px;
+  font-size: 12px;
+  color: #6a5848;
+}
+
+.music-context-menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.music-context-menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.music-context-menu button:hover {
+  background: #f5ebe0;
+}
+
+.music-context-submenu-label {
+  margin: 6px 12px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8a7868;
+  list-style: none;
+}
+
+.music-copy-dialog {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid #e8d8c8;
+  border-radius: 8px;
+  background: #fffaf5;
+}
+
+.music-copy-targets {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

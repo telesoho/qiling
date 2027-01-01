@@ -1109,14 +1109,23 @@ export default function SettingsApp(): JSX.Element {
             </button>
           </div>
         </details>
-        <h3>曲库</h3>
+        <h3>曲库与播放列表</h3>
         <p>
-          曲库支持本地音频文件与网络音频直链；器灵只按播放列表播放（先在曲库窗口建列表），关闭曲库窗口也不会停止播放。
-          曲库播放与系统声音共用上面的「听音乐时自动切换状态」开关和三档能量阈值；两个音乐判定分数只作用于系统声音。
+          曲库支持本地音频与网络直链；播放请在播放列表窗口进行（先在曲库右键把歌曲加入列表）。
+          关闭曲库或播放列表窗口都不会停止播放。曲库播放与系统声音共用上面的「听音乐时自动切换状态」开关和三档能量阈值；两个音乐判定分数只作用于系统声音。
         </p>
-        <button type="button" disabled={!native} onClick={() => void invoke('qiling_music_open')}>
-          打开曲库…
-        </button>
+        <div className="settings-button-row">
+          <button type="button" disabled={!native} onClick={() => void invoke('qiling_music_open')}>
+            打开曲库…
+          </button>
+          <button
+            type="button"
+            disabled={!native}
+            onClick={() => void invoke('qiling_playlists_open')}
+          >
+            打开播放列表…
+          </button>
+        </div>
       </section>
 
       <section className="settings-section" aria-labelledby="voice-title">

@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { emit, listen } from '@tauri-apps/api/event'
+import { listen } from '@tauri-apps/api/event'
 import { inTauri } from './sync'
 import type { MusicMood, MusicTuning } from './music'
 import { LocalMusicPlayer } from './localMusicPlayer'
@@ -16,6 +16,7 @@ import {
   parseLocalMusicCommand,
   type LocalMusicSense,
 } from './localMusic'
+import { closeMusicPlayerPublisher, publishMusicPlayerEvent } from './musicBroadcast'
 import { musicErrorMessage, type MusicLibraryView } from './musicLibrary'
 import { loadPlaybackLibrary } from './musicPlaylists'
 import {
@@ -59,7 +60,7 @@ export function useLocalMusic(options: {
         invoke<ArrayBuffer>('qiling_music_track_audio', { id }),
       loadQueue: loadPlaybackLibrary,
       emit: (event, payload) => {
-        void emit(event, payload).catch(() => {})
+        publishMusicPlayerEvent(event, payload)
       },
       onSense: (next) => {
         energy.current = next.energy
@@ -147,6 +148,7 @@ export function useLocalMusic(options: {
       stopCommands?.()
       stopVoice?.()
       engine.dispose()
+      closeMusicPlayerPublisher()
       if (engineRef.current === engine) engineRef.current = null
       activeRef.current = false
       moodRef.current = null

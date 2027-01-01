@@ -22,6 +22,7 @@ identifier = "allow-music-commands"
 description = "Manage the local/remote song library and play it from the library window"
 commands.allow = [
   "qiling_music_open",
+  "qiling_playlists_open",
   "qiling_music_pick_files",
   "qiling_music_library_get",
   "qiling_music_library_add_local",

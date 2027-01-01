@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "playlists",
+  "description": "器灵播放列表：管理列表、播放器控制。",
+  "windows": ["playlists"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "allow-music-commands"
+  ]
+}
