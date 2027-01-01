@@ -9,6 +9,10 @@ def chat(msg_id, text, name="小明"):
     return parse_message({"method": "WebcastChatMessage", "msg_id": msg_id, "user": {"nickname": name}, "content": text})
 
 
+def enter(msg_id, name="新人"):
+    return parse_message({"method": "WebcastMemberMessage", "msg_id": msg_id, "user": {"nickname": name}})
+
+
 def gift(msg_id, name="小红"):
     return parse_message(
         {"method": "WebcastGiftMessage", "msg_id": msg_id, "user": {"nickname": name}, "gift": {"name": "玫瑰", "count": 1}}
@@ -87,6 +91,43 @@ class QueueTests(unittest.TestCase):
         self.queue.ready(40)
         self.assertIsNone(self.queue.ready(50))
         self.assertIsNotNone(self.queue.ready(40 + 45))
+
+    def test_merge_enter_combines_queued_names(self):
+        self.rules["enter"].speak = True
+        self.rules["enter"].merge_enter = True
+        self.rules["enter"].templates = ["欢迎{name}，进入聊天室"]
+        self.rules["enter"].cooldown_sec = 0
+        queue = SpeechQueue(45, 120, 8, [], boot=0, merge_enter=True)
+        queue.offer(enter("e1", "甲"), self.rules["enter"], now=1)
+        queue.offer(enter("e2", "乙"), self.rules["enter"], now=2)
+        queue.offer(enter("e3", "丙"), self.rules["enter"], now=3)
+        self.assertEqual(len(queue.items), 3)
+        text, mood = queue.ready(3)
+        self.assertEqual(text, "欢迎甲，乙，丙，进入聊天室")
+        self.assertEqual(mood, "neutral")
+        self.assertEqual(queue.items, [])
+
+    def test_merge_enter_off_keeps_separate_lines(self):
+        self.rules["enter"].speak = True
+        self.rules["enter"].templates = ["欢迎{name}，进入聊天室"]
+        self.rules["enter"].cooldown_sec = 0
+        queue = SpeechQueue(45, 120, 8, [], boot=0, merge_enter=False)
+        queue.offer(enter("e1", "甲"), self.rules["enter"], now=1)
+        queue.offer(enter("e2", "乙"), self.rules["enter"], now=2)
+        self.assertEqual(queue.ready(2)[0], "欢迎甲，进入聊天室")
+        self.assertEqual(queue.ready(2)[0], "欢迎乙，进入聊天室")
+
+    def test_merge_enter_waits_for_higher_priority(self):
+        self.rules["enter"].speak = True
+        self.rules["enter"].merge_enter = True
+        self.rules["enter"].templates = ["欢迎{name}"]
+        self.rules["enter"].cooldown_sec = 0
+        queue = SpeechQueue(45, 120, 8, [], boot=0, merge_enter=True)
+        queue.offer(enter("e1", "甲"), self.rules["enter"], now=1)
+        queue.offer(gift("g1"), self.rules["gift"], now=2)
+        queue.offer(enter("e2", "乙"), self.rules["enter"], now=3)
+        self.assertIn("玫瑰", queue.ready(3)[0])
+        self.assertEqual(queue.ready(3)[0], "欢迎甲，乙")
 
 
 class LoopTests(unittest.TestCase):

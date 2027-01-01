@@ -124,7 +124,7 @@ const templateHints = {
   gift: "模板每行一条，收到礼物时随机播报。变量：{name}（昵称）、{gift}（礼物名）、{count}（数量）。",
   follow: "模板每行一条，有人关注时随机播报。变量：{name}（昵称）。",
   chat: "模板每行一条，收到弹幕时随机播报。变量：{name}（昵称）、{text}（弹幕内容）。",
-  enter: "模板每行一条，观众进场时随机播报。变量：{name}（昵称）。",
+  enter: "模板每行一条，观众进场时随机播报。变量：{name}（昵称）。开启「多人同时播报」时，轮到进场会将队列里所有进场昵称合并为一条（{name} 替换为「甲，乙，丙」）。",
   like: "模板每行一条，收到点赞时随机播报。变量：{name}（昵称）。"
 };
 const byId = (id) => document.getElementById(id);
@@ -151,9 +151,13 @@ function moodField(kind, label, rule) {
 function ruleCard(kind, label, rule) {
   const speakId = `${kind}-speak`;
   const templates = rule.templates || (rule.template ? [rule.template] : []);
+  const mergeEnter = kind === "enter"
+    ? `<p class="rule-enable"><label class="toggle" for="enter-merge_enter"><input id="enter-merge_enter" name="enter-merge_enter" data-field="merge_enter" type="checkbox" ${rule.merge_enter ? "checked" : ""}>多人同时播报（合并队列中的进场昵称）</label></p>`
+    : "";
   return `<fieldset class="rule-card" data-kind="${kind}"><legend>${label}</legend>`
     + `<div class="rule-enable"><span class="rule-enable-text">收到此类消息时</span>`
     + `<label class="toggle" for="${speakId}"><input id="${speakId}" name="${speakId}" data-field="speak" type="checkbox" ${rule.speak ? "checked" : ""}>启用播报</label></div>`
+    + mergeEnter
     + `<div class="rule-fields">`
     + `<div class="field rule-template"><label class="field-label" for="${kind}-templates">回复模板</label>`
     + `<textarea class="control" id="${kind}-templates" name="${kind}-templates" data-field="templates" aria-describedby="${kind}-templates-hint" rows="3">${escapeHTML(templates.join("\\n"))}</textarea>`

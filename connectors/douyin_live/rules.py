@@ -35,6 +35,7 @@ class Rule:
     templates: list[str]
     min_chars: int = 0
     mood: str = "neutral"
+    merge_enter: bool = False
 
 
 @dataclass
@@ -111,6 +112,11 @@ def render(template: str, event: Event) -> str:
     return template.format(name=event.name, text=event.text, gift=event.gift, count=event.count)
 
 
+def merge_enter_template(template: str, names: list[str]) -> str:
+    joined = "，".join(name for name in names if name)
+    return template.replace("{name}", joined).strip()
+
+
 def choose_template(templates: list[str]) -> str:
     return random.choice(templates)
 
@@ -163,6 +169,7 @@ def _rule_from(value: dict, base: Rule) -> Rule:
         templates=templates,
         min_chars=int(value.get("min_chars", base.min_chars)),
         mood=mood if mood in MOODS else "neutral",
+        merge_enter=bool(value["merge_enter"]) if "merge_enter" in value else base.merge_enter,
     )
 
 

@@ -31,6 +31,7 @@ class Bridge:
             config.max_queue,
             list(config.promos),
             boot=now,
+            merge_enter=config.rules["enter"].merge_enter,
         )
 
     def replace_config(self, config: Config) -> None:
@@ -41,6 +42,7 @@ class Bridge:
                 config.idle_cooldown_sec,
                 config.max_queue,
                 list(config.promos),
+                merge_enter=config.rules["enter"].merge_enter,
             )
 
     def handle_payload(self, payload: dict) -> None:

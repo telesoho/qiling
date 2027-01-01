@@ -7,6 +7,7 @@ from rules import (
     acceptable,
     config_from_dict,
     load_config,
+    merge_enter_template,
     normalize_qiling_base,
     parse_message,
     qiling_say_url,
@@ -116,6 +117,10 @@ class RuleTests(unittest.TestCase):
 
     def test_bad_mood_becomes_neutral(self):
         self.assertEqual(say_payload("你好", "loud")["mood"], "neutral")
+
+    def test_merge_enter_template_joins_names(self):
+        text = merge_enter_template("欢迎{name}，进入聊天室", ["用户1", "用户2", "用户3"])
+        self.assertEqual(text, "欢迎用户1，用户2，用户3，进入聊天室")
 
     def test_qiling_base_strips_api_path(self):
         self.assertEqual(

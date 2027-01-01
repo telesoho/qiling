@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from rules import Event, Rule, acceptable, choose_template, render
+from rules import Event, Rule, acceptable, choose_template, merge_enter_template, render
 
 
 def speech_seconds(text: str) -> float:
@@ -15,14 +15,26 @@ class _Item:
     seq: int
     text: str
     mood: str
+    kind: str = ""
+    name: str = ""
+    template: str = ""
 
 
 class SpeechQueue:
-    def __init__(self, idle_after: float, idle_cooldown: float, max_queue: int, promos: list[str], boot: float):
+    def __init__(
+        self,
+        idle_after: float,
+        idle_cooldown: float,
+        max_queue: int,
+        promos: list[str],
+        boot: float,
+        merge_enter: bool = False,
+    ):
         self.idle_after = idle_after
         self.idle_cooldown = idle_cooldown
         self.max_queue = max_queue
         self.promos = list(promos)
+        self.merge_enter = merge_enter
         self.boot = boot
         self.items: list[_Item] = []
         self.seen: set[str] = set()
@@ -33,11 +45,19 @@ class SpeechQueue:
         self.last_promo = boot - idle_cooldown
         self.promo_i = 0
 
-    def apply_settings(self, idle_after: float, idle_cooldown: float, max_queue: int, promos: list[str]) -> None:
+    def apply_settings(
+        self,
+        idle_after: float,
+        idle_cooldown: float,
+        max_queue: int,
+        promos: list[str],
+        merge_enter: bool = False,
+    ) -> None:
         self.idle_after = idle_after
         self.idle_cooldown = idle_cooldown
         self.max_queue = max_queue
         self.promos = list(promos)
+        self.merge_enter = merge_enter
         self._trim()
 
     def offer(self, event: Event, rule: Rule, now: float) -> bool:
@@ -49,7 +69,8 @@ class SpeechQueue:
             return False
         if not rule.templates:
             return False
-        text = render(choose_template(rule.templates), event).strip()
+        template = choose_template(rule.templates)
+        text = render(template, event).strip()
         if not text:
             return False
         key = f"{event.kind}:{event.name}"
@@ -57,7 +78,7 @@ class SpeechQueue:
             return False
         self.last_at[key] = now
         self.seq += 1
-        self.items.append(_Item(rule.priority, self.seq, text, rule.mood))
+        self.items.append(_Item(rule.priority, self.seq, text, rule.mood, event.kind, event.name, template))
         self.items.sort(key=lambda item: (item.priority, item.seq))
         self._trim()
         return any(item.seq == self.seq for item in self.items)
@@ -66,6 +87,17 @@ class SpeechQueue:
         if now < self.speaking_until:
             return None
         if self.items:
+            head = self.items[0]
+            if self.merge_enter and head.kind == "enter":
+                enters = [item for item in self.items if item.kind == "enter"]
+                self.items = [item for item in self.items if item.kind != "enter"]
+                self.items.sort(key=lambda item: (item.priority, item.seq))
+                if len(enters) == 1:
+                    return enters[0].text, enters[0].mood
+                ordered = sorted(enters, key=lambda item: (item.priority, item.seq))
+                template = ordered[0].template
+                names = [item.name for item in ordered]
+                return merge_enter_template(template, names), ordered[0].mood
             item = self.items.pop(0)
             return item.text, item.mood
         if not self.promos:
