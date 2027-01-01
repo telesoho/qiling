@@ -2,7 +2,6 @@
  * 播放列表窗口：管理播放列表、播放器控制；曲库入库在 MusicApp。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
 import { loadQiLingSettings } from '../lib/settings'
 import { inTauri } from './sync'
 import {
@@ -282,13 +281,6 @@ export default function PlaylistApp(): JSX.Element {
           管理播放列表并控制播放；歌曲需先在曲库中添加，再在曲库窗口右键加入列表。
           关闭这个窗口不会停止播放。
         </p>
-        {native && (
-          <p>
-            <button type="button" className="music-link" onClick={() => void invoke('qiling_music_open')}>
-              打开曲库…
-            </button>
-          </p>
-        )}
       </header>
 
       {!native && (

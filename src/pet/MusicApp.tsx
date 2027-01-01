@@ -2,7 +2,6 @@
  * 曲库窗口：管理本地/网络歌曲；播放在 PlaylistApp，列表通过右键加入。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
 import { inTauri } from './sync'
 import {
   addLocalMusic,
@@ -253,17 +252,6 @@ export default function MusicApp(): JSX.Element {
         <p>
           添加本地文件或网络音频直链。播放请在播放列表窗口进行；右键歌曲可加入指定播放列表。
         </p>
-        {native && (
-          <p>
-            <button
-              type="button"
-              className="music-link"
-              onClick={() => void invoke('qiling_playlists_open')}
-            >
-              打开播放列表…
-            </button>
-          </p>
-        )}
       </header>
 
       {!native && (
