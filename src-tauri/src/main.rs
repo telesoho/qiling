@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod breeze;
-mod breeze_liked;
 mod cosyvoice;
 mod edge_tts;
 mod http;
@@ -649,51 +648,6 @@ fn qiling_voice_cancel(state: State<AppState>, engine: Option<String>) {
         "breeze" => state.breeze_voice.cancel(),
         _ => state.voice.cancel(),
     }
-}
-
-#[tauri::command]
-async fn qiling_breeze_liked_voices(
-    state: State<'_, AppState>,
-) -> Result<breeze_liked::LikedVoicesView, String> {
-    let voice = Arc::clone(&state.breeze_voice);
-    tauri::async_runtime::spawn_blocking(move || {
-        let url = voice.endpoint();
-        let default_voice = url
-            .as_ref()
-            .ok()
-            .and_then(|url| breeze_liked::current_default(url));
-        breeze_liked::LikedVoicesView {
-            latest: breeze_liked::latest_view(voice.latest()),
-            kept: breeze_liked::list_kept(),
-            kept_dir: breeze_liked::kept_dir().display().to_string(),
-            default_voice,
-        }
-    })
-    .await
-    .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-fn qiling_breeze_keep_latest(
-    state: State<AppState>,
-) -> Result<breeze_liked::KeepResult, String> {
-    breeze_liked::keep_latest(state.breeze_voice.latest())
-}
-
-#[tauri::command]
-async fn qiling_breeze_register_kept(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<breeze_liked::RegisterResult, String> {
-    let url = state.breeze_voice.endpoint();
-    tauri::async_runtime::spawn_blocking(move || breeze_liked::register_kept(&url, &id))
-        .await
-        .map_err(|err| err.to_string())?
-}
-
-#[tauri::command]
-fn qiling_breeze_delete_kept(id: String) -> Result<(), String> {
-    breeze_liked::delete_kept(&id)
 }
 
 #[tauri::command]
@@ -1519,10 +1473,6 @@ fn main() {
             qiling_voice_status,
             qiling_voice_synthesize,
             qiling_voice_cancel,
-            qiling_breeze_liked_voices,
-            qiling_breeze_keep_latest,
-            qiling_breeze_register_kept,
-            qiling_breeze_delete_kept,
             qiling_speech_queue_next,
             qiling_edge_voice_list,
             qiling_edge_voice_synthesize,
