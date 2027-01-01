@@ -36,6 +36,7 @@ class UiTests(unittest.TestCase):
                 with urllib.request.urlopen(request, timeout=5) as response:
                     self.assertEqual(response.status, 200)
                 self.assertEqual(load_config(path).room, "516466932480")
+                self.assertEqual(load_config(path).room_history, ["516466932480"])
                 self.assertFalse(holder["config"].rules["gift"].speak)
                 self.assertEqual(holder["config"].rules["gift"].mood, "down")
                 self.assertEqual(holder["config"].rules["gift"].templates, ["欢迎{name}", "感谢{name}送礼"])

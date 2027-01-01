@@ -13,6 +13,7 @@
     "觉得有用就点个赞"
   ],
   "say_history": [],
+  "room_history": [],
   "rules": {
     "gift": {"speak": true, "priority": 0, "cooldown_sec": 20, "min_chars": 0, "mood": "up", "templates": ["谢谢{name}的{count}个{gift}", "{name}送出了{count}个{gift}，谢谢支持"]},
     "follow": {"speak": true, "priority": 1, "cooldown_sec": 86400, "min_chars": 0, "mood": "up", "templates": ["感谢{name}关注", "欢迎{name}加入直播间"]},

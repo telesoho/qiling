@@ -14,7 +14,9 @@ METHODS = {
 }
 NOISE = {"666", "来了", "哈哈", "哈哈哈", "哈", "1", "2", "6"}
 MOODS = {"neutral", "up", "down"}
+SAY_TARGETS = {"say", "queue"}
 MAX_SAY_HISTORY = 20
+MAX_ROOM_HISTORY = 10
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class Rule:
     min_chars: int = 0
     mood: str = "neutral"
     merge_enter: bool = False
+    say_target: str = "say"
 
 
 @dataclass
@@ -51,6 +54,7 @@ class Config:
     promos: list[str] = field(default_factory=list)
     rules: dict[str, Rule] = field(default_factory=dict)
     say_history: list[dict[str, str]] = field(default_factory=list)
+    room_history: list[str] = field(default_factory=list)
 
 
 def normalize_qiling_base(raw: str) -> str:
@@ -61,8 +65,11 @@ def normalize_qiling_base(raw: str) -> str:
     return base
 
 
-def qiling_say_url(base: str) -> str:
-    return f"{normalize_qiling_base(base).rstrip('/')}/v1/say"
+def qiling_say_url(base: str, target: str = "say") -> str:
+    root = normalize_qiling_base(base).rstrip("/")
+    if target == "queue":
+        return f"{root}/v1/say/queue"
+    return f"{root}/v1/say"
 
 
 def default_config() -> Config:
@@ -139,6 +146,14 @@ def say_payload(text: str, mood: str) -> dict:
     }
 
 
+def record_room_history(config: Config) -> None:
+    room = config.room.strip()
+    if not room:
+        return
+    rest = [item for item in config.room_history if item != room]
+    config.room_history = [room, *rest[: MAX_ROOM_HISTORY - 1]]
+
+
 def record_say_history(config: Config, text: str, mood: str) -> None:
     entry = {"text": text, "mood": mood}
     recent = [item for item in config.say_history if item != entry]
@@ -170,6 +185,11 @@ def _rule_from(value: dict, base: Rule) -> Rule:
         min_chars=int(value.get("min_chars", base.min_chars)),
         mood=mood if mood in MOODS else "neutral",
         merge_enter=bool(value["merge_enter"]) if "merge_enter" in value else base.merge_enter,
+        say_target=(
+            value.get("say_target", base.say_target)
+            if value.get("say_target", base.say_target) in SAY_TARGETS
+            else "say"
+        ),
     )
 
 
@@ -193,6 +213,15 @@ def config_from_dict(data: dict) -> Config:
             mood = item.get("mood")
             if isinstance(text, str) and isinstance(mood, str) and text.strip() and mood in MOODS and len(text.strip()) <= 400:
                 say_history.append({"text": text.strip(), "mood": mood})
+    raw_rooms = data.get("room_history", [])
+    room_history: list[str] = []
+    if isinstance(raw_rooms, list):
+        for item in raw_rooms:
+            if not isinstance(item, str):
+                continue
+            room_id = item.strip()
+            if room_id and room_id not in room_history:
+                room_history.append(room_id)
     return Config(
         douyin_ws_base=str(data.get("douyin_ws_base") or base.douyin_ws_base),
         room=str(data.get("room") or "").strip(),
@@ -207,6 +236,7 @@ def config_from_dict(data: dict) -> Config:
         promos=promos,
         rules=rules,
         say_history=say_history[:MAX_SAY_HISTORY],
+        room_history=room_history[:MAX_ROOM_HISTORY],
     )
 
 

@@ -5,7 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from rules import MOODS, config_from_dict, config_to_dict, record_say_history, remove_say_history, save_config
+from rules import MOODS, config_from_dict, config_to_dict, record_room_history, record_say_history, remove_say_history, save_config
 
 HERE = Path(__file__).resolve().parent
 STATIC_ROOT = HERE / "static"
@@ -53,7 +53,9 @@ PAGE = """<!DOCTYPE html>
         <div class="field-grid connection-fields">
           <div class="field">
             <label class="field-label" for="room">直播间号</label>
-            <input class="control" id="room" name="room">
+            <input class="control" id="room" name="room" list="room-history" autocomplete="off">
+            <datalist id="room-history"></datalist>
+            <p class="field-hint">保存后会记入历史，可从输入框下拉选择。</p>
           </div>
           <div class="field">
             <label class="field-label" for="douyin_ws_base">弹幕地址前缀</label>
@@ -62,7 +64,7 @@ PAGE = """<!DOCTYPE html>
           <div class="field">
             <label class="field-label" for="qiling_base">器灵服务器</label>
             <input class="control" id="qiling_base" name="qiling_base" placeholder="http://127.0.0.1:8766">
-            <p class="field-hint">只填服务根地址；播报时会自动请求 <code>/v1/say</code>。</p>
+            <p class="field-hint">只填服务根地址；各消息规则可选 <code>/v1/say</code> 或 <code>/v1/say/queue</code>。</p>
           </div>
         </div>
       </section>
@@ -141,6 +143,15 @@ function numberField(kind, label, field, value) {
   return `<div class="field"><label class="field-label" for="${id}">${label}</label>`
     + `<input class="control" id="${id}" name="${id}" data-field="${field}" type="number" step="${step}" value="${escapeHTML(value)}"></div>`;
 }
+function sayTargetField(kind, rule) {
+  const id = `${kind}-say_target`;
+  const value = rule.say_target === "queue" ? "queue" : "say";
+  return `<div class="field"><label class="field-label" for="${id}">器灵接口</label>`
+    + `<select class="control" id="${id}" name="${id}" data-field="say_target">`
+    + `<option value="say" ${value === "say" ? "selected" : ""}>即时播报（/v1/say）</option>`
+    + `<option value="queue" ${value === "queue" ? "selected" : ""}>排队（/v1/say/queue）</option>`
+    + "</select></div>";
+}
 function moodField(kind, label, rule) {
   const id = `${kind}-mood`;
   return `<div class="field"><label class="field-label" for="${id}">${label}情绪</label>`
@@ -165,8 +176,12 @@ function ruleCard(kind, label, rule) {
     + numberField(kind, "优先级", "priority", rule.priority)
     + numberField(kind, "冷却时间（秒）", "cooldown_sec", rule.cooldown_sec)
     + numberField(kind, "最少字数", "min_chars", rule.min_chars)
+    + sayTargetField(kind, rule)
     + moodField(kind, label, rule)
     + "</div></fieldset>";
+}
+function renderRoomHistory(rooms) {
+  byId("room-history").innerHTML = (rooms || []).map((room) => `<option value="${escapeHTML(room)}"></option>`).join("");
 }
 function read() {
   config.room = byId("room").value.trim();
@@ -192,6 +207,7 @@ async function load() {
     if (!response.ok) throw new Error("无法读取配置");
     config = await response.json();
     byId("room").value = config.room || "";
+    renderRoomHistory(config.room_history);
     byId("douyin_ws_base").value = config.douyin_ws_base || "";
     byId("qiling_base").value = config.qiling_base || "";
     byId("idle_after_sec").value = config.idle_after_sec;
@@ -215,7 +231,16 @@ settingsForm.addEventListener("submit", async (event) => {
   status.textContent = "正在保存…";
   try {
     const response = await fetch("/api/config", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(config)});
-    status.textContent = response.ok ? "已保存" : "保存失败，请检查配置";
+    if (response.ok) {
+      const result = await response.json();
+      if (Array.isArray(result.room_history)) {
+        config.room_history = result.room_history;
+        renderRoomHistory(config.room_history);
+      }
+      status.textContent = "已保存";
+    } else {
+      status.textContent = "保存失败，请检查配置";
+    }
   } catch (error) {
     status.textContent = `保存失败：${error.message}`;
   } finally {
@@ -411,13 +436,15 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             self._send(400, b'{"ok": false}', "application/json")
             return
+        record_room_history(config)
         save_config(self.server.config_path, config)
         with self.server.lock:
             self.server.holder["config"] = config
             callback = self.server.holder.get("on_save")
         if callback is not None:
             callback(config)
-        self._send(200, b'{"ok": true}', "application/json")
+        body = json.dumps({"ok": True, "room_history": config.room_history}, ensure_ascii=False).encode()
+        self._send(200, body, "application/json")
 
 
 def start_ui(config_path: Path, holder: dict, lock: threading.Lock, port: int | None = None) -> threading.Thread:

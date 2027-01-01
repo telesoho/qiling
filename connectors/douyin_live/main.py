@@ -59,13 +59,14 @@ class Bridge:
         with self.speech_lock:
             with self.lock:
                 item = self.queue.ready(self.clock())
-                url = qiling_say_url(self.config.qiling_base)
+                base = self.config.qiling_base
             if item is None:
                 return
-            text, mood = item
+            text, mood, say_target = item
+            url = qiling_say_url(base, say_target)
             if not self.post(url, say_payload(text, mood)):
                 with self.lock:
-                    self.queue.push_front(text, mood)
+                    self.queue.push_front(text, mood, say_target)
                 return
             with self.lock:
                 self.queue.mark_spoken(self.clock(), text)

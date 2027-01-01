@@ -18,6 +18,7 @@ class _Item:
     kind: str = ""
     name: str = ""
     template: str = ""
+    say_target: str = "say"
 
 
 class SpeechQueue:
@@ -78,12 +79,15 @@ class SpeechQueue:
             return False
         self.last_at[key] = now
         self.seq += 1
-        self.items.append(_Item(rule.priority, self.seq, text, rule.mood, event.kind, event.name, template))
+        target = rule.say_target if rule.say_target in {"say", "queue"} else "say"
+        self.items.append(
+            _Item(rule.priority, self.seq, text, rule.mood, event.kind, event.name, template, target)
+        )
         self.items.sort(key=lambda item: (item.priority, item.seq))
         self._trim()
         return any(item.seq == self.seq for item in self.items)
 
-    def ready(self, now: float) -> tuple[str, str] | None:
+    def ready(self, now: float) -> tuple[str, str, str] | None:
         if now < self.speaking_until:
             return None
         if self.items:
@@ -93,13 +97,14 @@ class SpeechQueue:
                 self.items = [item for item in self.items if item.kind != "enter"]
                 self.items.sort(key=lambda item: (item.priority, item.seq))
                 if len(enters) == 1:
-                    return enters[0].text, enters[0].mood
+                    item = enters[0]
+                    return item.text, item.mood, item.say_target
                 ordered = sorted(enters, key=lambda item: (item.priority, item.seq))
                 template = ordered[0].template
                 names = [item.name for item in ordered]
-                return merge_enter_template(template, names), ordered[0].mood
+                return merge_enter_template(template, names), ordered[0].mood, ordered[0].say_target
             item = self.items.pop(0)
-            return item.text, item.mood
+            return item.text, item.mood, item.say_target
         if not self.promos:
             return None
         if now - self.last_audience < self.idle_after:
@@ -109,14 +114,15 @@ class SpeechQueue:
         text = self.promos[self.promo_i % len(self.promos)]
         self.promo_i += 1
         self.last_promo = now
-        return text, "neutral"
+        return text, "neutral", "say"
 
     def mark_spoken(self, now: float, text: str) -> None:
         self.speaking_until = now + speech_seconds(text)
 
-    def push_front(self, text: str, mood: str) -> None:
+    def push_front(self, text: str, mood: str, say_target: str = "say") -> None:
         self.seq += 1
-        self.items.insert(0, _Item(0, self.seq, text, mood))
+        target = say_target if say_target in {"say", "queue"} else "say"
+        self.items.insert(0, _Item(0, self.seq, text, mood, say_target=target))
 
     def _trim(self) -> None:
         while len(self.items) > self.max_queue:

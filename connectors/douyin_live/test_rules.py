@@ -11,6 +11,8 @@ from rules import (
     normalize_qiling_base,
     parse_message,
     qiling_say_url,
+    MAX_ROOM_HISTORY,
+    record_room_history,
     record_say_history,
     remove_say_history,
     render,
@@ -80,6 +82,17 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(loaded.rules["gift"].templates, ["谢谢{name}", "欢迎{name}"])
         self.assertEqual(loaded.say_history, [{"text": "欢迎回来", "mood": "up"}])
 
+    def test_room_history_is_recent_unique_and_limited(self):
+        config = load_config(None)
+        for index in range(MAX_ROOM_HISTORY + 2):
+            config.room = str(index)
+            record_room_history(config)
+        config.room = "9"
+        record_room_history(config)
+        self.assertEqual(len(config.room_history), MAX_ROOM_HISTORY)
+        self.assertEqual(config.room_history[0], "9")
+        self.assertNotIn("9", config.room_history[1:])
+
     def test_say_history_is_recent_unique_and_limited(self):
         config = load_config(None)
         for index in range(MAX_SAY_HISTORY + 1):
@@ -128,6 +141,16 @@ class RuleTests(unittest.TestCase):
             "http://127.0.0.1:8766",
         )
         self.assertEqual(qiling_say_url("http://127.0.0.1:8766/"), "http://127.0.0.1:8766/v1/say")
+        self.assertEqual(
+            qiling_say_url("http://127.0.0.1:8766", "queue"),
+            "http://127.0.0.1:8766/v1/say/queue",
+        )
+
+    def test_rule_say_target_from_config(self):
+        migrated = config_from_dict({"rules": {"chat": {"say_target": "queue"}}})
+        self.assertEqual(migrated.rules["chat"].say_target, "queue")
+        bad = config_from_dict({"rules": {"chat": {"say_target": "nope"}}})
+        self.assertEqual(bad.rules["chat"].say_target, "say")
         migrated = config_from_dict({"qiling_say": "http://127.0.0.1:8766/v1/say"})
         self.assertEqual(migrated.qiling_base, "http://127.0.0.1:8766")
 

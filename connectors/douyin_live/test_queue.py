@@ -102,9 +102,10 @@ class QueueTests(unittest.TestCase):
         queue.offer(enter("e2", "乙"), self.rules["enter"], now=2)
         queue.offer(enter("e3", "丙"), self.rules["enter"], now=3)
         self.assertEqual(len(queue.items), 3)
-        text, mood = queue.ready(3)
+        text, mood, target = queue.ready(3)
         self.assertEqual(text, "欢迎甲，乙，丙，进入聊天室")
         self.assertEqual(mood, "neutral")
+        self.assertEqual(target, "say")
         self.assertEqual(queue.items, [])
 
     def test_merge_enter_off_keeps_separate_lines(self):
@@ -148,6 +149,23 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(spoken[0][0], qiling_say_url(config.qiling_base))
         self.assertEqual(spoken[0][1]["text"], "谢谢小明的2个玫瑰")
         self.assertEqual(spoken[0][1]["mood"], "up")
+
+    def test_gift_uses_rule_say_queue_url(self):
+        from main import Bridge
+
+        config = default_config()
+        config.rules["gift"].say_target = "queue"
+        spoken = []
+        bridge = Bridge(
+            config,
+            post=lambda url, body: spoken.append((url, body)) or True,
+            clock=lambda: 10,
+        )
+        bridge.handle_payload(
+            {"method": "WebcastGiftMessage", "msg_id": "g", "user": {"nickname": "小明"}, "gift": {"name": "玫瑰", "count": 1}}
+        )
+        bridge.tick()
+        self.assertEqual(spoken[0][0], qiling_say_url(config.qiling_base, "queue"))
 
     def test_manual_say_bypasses_connector_queue(self):
         from main import Bridge
