@@ -40,11 +40,12 @@ class UiTests(unittest.TestCase):
                 self.assertEqual(holder["config"].rules["gift"].mood, "down")
                 self.assertEqual(holder["config"].rules["gift"].templates, ["欢迎{name}", "感谢{name}送礼"])
                 self.assertEqual(calls, ["516466932480"])
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/settings", timeout=5) as page:
                     html = page.read().decode()
                 self.assertIn("礼物", html)
                 self.assertIn("推销", html)
-                self.assertIn("即时播报", html)
+                self.assertIn('href="/"', html)
+                self.assertNotIn("manual-history-list", html)
                 self.assertIn('["down", "劣势"]', html)
                 self.assertIn("收到礼物时随机播报", html)
                 self.assertIn("有人关注时随机播报", html)
@@ -52,11 +53,38 @@ class UiTests(unittest.TestCase):
                 self.assertIn("收到点赞时随机播报", html)
                 self.assertIn("弹幕内容", html)
                 self.assertNotIn("每行一条，触发时随机选用", html)
-                self.assertIn("删除所选记录", html)
                 self.assertIn('<nav class="section-nav" aria-label="页面板块">', html)
-                for section_id in ("connection-settings", "idle-settings", "message-rules", "manual-say"):
+                for section_id in ("connection-settings", "idle-settings", "message-rules"):
                     self.assertIn(f'href="#{section_id}"', html)
                     self.assertIn(f'id="{section_id}"', html)
+            finally:
+                holder["server"].shutdown()
+                thread.join(timeout=5)
+                holder["server"].server_close()
+
+    def test_say_page_served(self):
+        with tempfile.TemporaryDirectory() as directory:
+            holder = {"config": load_config(None)}
+            thread = start_ui(Path(directory) / "config.json", holder, threading.Lock(), port=0)
+            port = holder["port"]
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as page:
+                    html = page.read().decode()
+                self.assertIn("即时播报", html)
+                self.assertIn("manual-history-list", html)
+                self.assertIn("语音识别语言", html)
+                self.assertIn("清除内容", html)
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/static/manual_say.js", timeout=5) as script:
+                    js = script.read().decode()
+                self.assertIn("立即播报这条", js)
+                self.assertIn("history-item-main", js)
+                self.assertIn("/static/manual_say.js", html)
+                self.assertIn("/static/tinyasr_voice.js", html)
+                self.assertIn('href="/settings"', html)
+                self.assertIn("规则/设定", html)
+                self.assertNotIn('class="top-nav"', html)
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/say", timeout=5) as legacy:
+                    self.assertIn("即时播报", legacy.read().decode())
             finally:
                 holder["server"].shutdown()
                 thread.join(timeout=5)
@@ -110,6 +138,23 @@ class UiTests(unittest.TestCase):
                     urllib.request.urlopen(request, timeout=5)
                 self.assertEqual(error.exception.code, 400)
                 self.assertEqual(calls, [])
+            finally:
+                holder["server"].shutdown()
+                thread.join(timeout=5)
+                holder["server"].server_close()
+
+    def test_static_tinyasr_script_is_served(self):
+        with tempfile.TemporaryDirectory() as directory:
+            holder = {"config": load_config(None)}
+            thread = start_ui(Path(directory) / "config.json", holder, threading.Lock(), port=0)
+            port = holder["port"]
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/static/tinyasr_voice.js", timeout=5) as response:
+                    self.assertEqual(response.status, 200)
+                    body = response.read(80).decode()
+                self.assertIn("tinyasr", body)
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/static/bridge.css", timeout=5) as response:
+                    self.assertEqual(response.status, 200)
             finally:
                 holder["server"].shutdown()
                 thread.join(timeout=5)

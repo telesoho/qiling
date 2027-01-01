@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from queue import SpeechQueue
-from rules import default_config, parse_message
+from rules import default_config, parse_message, qiling_say_url
 
 
 def chat(msg_id, text, name="小明"):
@@ -104,7 +104,7 @@ class LoopTests(unittest.TestCase):
             {"method": "WebcastGiftMessage", "msg_id": "g", "user": {"nickname": "小明"}, "gift": {"name": "玫瑰", "count": 2}}
         )
         bridge.tick()
-        self.assertEqual(spoken[0][0], config.qiling_say)
+        self.assertEqual(spoken[0][0], qiling_say_url(config.qiling_base))
         self.assertEqual(spoken[0][1]["text"], "谢谢小明的2个玫瑰")
         self.assertEqual(spoken[0][1]["mood"], "up")
 

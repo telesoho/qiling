@@ -41,7 +41,7 @@ class Rule:
 class Config:
     douyin_ws_base: str = "ws://telesoho.pn.wifi:1088/ws/"
     room: str = ""
-    qiling_say: str = "http://127.0.0.1:8766/v1/say"
+    qiling_base: str = "http://127.0.0.1:8766"
     ui_host: str = "127.0.0.1"
     ui_port: int = 8770
     idle_after_sec: float = 45
@@ -50,6 +50,18 @@ class Config:
     promos: list[str] = field(default_factory=list)
     rules: dict[str, Rule] = field(default_factory=dict)
     say_history: list[dict[str, str]] = field(default_factory=list)
+
+
+def normalize_qiling_base(raw: str) -> str:
+    base = raw.strip().rstrip("/")
+    for suffix in ("/v1/say/queue", "/v1/say", "/v1/health"):
+        if base.endswith(suffix):
+            return base[: -len(suffix)].rstrip("/")
+    return base
+
+
+def qiling_say_url(base: str) -> str:
+    return f"{normalize_qiling_base(base).rstrip('/')}/v1/say"
 
 
 def default_config() -> Config:
@@ -177,7 +189,9 @@ def config_from_dict(data: dict) -> Config:
     return Config(
         douyin_ws_base=str(data.get("douyin_ws_base") or base.douyin_ws_base),
         room=str(data.get("room") or "").strip(),
-        qiling_say=str(data.get("qiling_say") or base.qiling_say),
+        qiling_base=normalize_qiling_base(
+            str(data.get("qiling_base") or data.get("qiling_say") or base.qiling_base)
+        ),
         ui_host="127.0.0.1",
         ui_port=int(data.get("ui_port") or base.ui_port),
         idle_after_sec=float(data.get("idle_after_sec", base.idle_after_sec)),

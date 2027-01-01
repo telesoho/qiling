@@ -7,7 +7,9 @@ from rules import (
     acceptable,
     config_from_dict,
     load_config,
+    normalize_qiling_base,
     parse_message,
+    qiling_say_url,
     record_say_history,
     remove_say_history,
     render,
@@ -114,6 +116,15 @@ class RuleTests(unittest.TestCase):
 
     def test_bad_mood_becomes_neutral(self):
         self.assertEqual(say_payload("你好", "loud")["mood"], "neutral")
+
+    def test_qiling_base_strips_api_path(self):
+        self.assertEqual(
+            normalize_qiling_base("http://127.0.0.1:8766/v1/say/queue"),
+            "http://127.0.0.1:8766",
+        )
+        self.assertEqual(qiling_say_url("http://127.0.0.1:8766/"), "http://127.0.0.1:8766/v1/say")
+        migrated = config_from_dict({"qiling_say": "http://127.0.0.1:8766/v1/say"})
+        self.assertEqual(migrated.qiling_base, "http://127.0.0.1:8766")
 
 
 if __name__ == "__main__":

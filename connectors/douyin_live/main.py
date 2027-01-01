@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from queue import SpeechQueue
-from rules import Config, load_config, parse_message, say_payload
+from rules import Config, load_config, parse_message, qiling_say_url, say_payload
 from ui import start_ui
 
 HERE = Path(__file__).resolve().parent
@@ -57,7 +57,7 @@ class Bridge:
         with self.speech_lock:
             with self.lock:
                 item = self.queue.ready(self.clock())
-                url = self.config.qiling_say
+                url = qiling_say_url(self.config.qiling_base)
             if item is None:
                 return
             text, mood = item
@@ -71,7 +71,7 @@ class Bridge:
     def say_now(self, text: str, mood: str) -> bool:
         with self.speech_lock:
             with self.lock:
-                url = self.config.qiling_say
+                url = qiling_say_url(self.config.qiling_base)
             if not self.post(url, say_payload(text, mood)):
                 return False
             with self.lock:
