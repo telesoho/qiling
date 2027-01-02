@@ -5,7 +5,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from rules import MOODS, config_from_dict, config_to_dict, record_room_history, record_say_history, remove_say_history, save_config
+from rules import MOODS, config_from_dict, config_to_dict, normalize_ui_host, record_room_history, record_say_history, remove_say_history, save_config
+from runtime import reload_config_from_disk, ui_access_urls
 
 HERE = Path(__file__).resolve().parent
 STATIC_ROOT = HERE / "static"
@@ -19,6 +20,7 @@ PAGE = """<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>直播回复规则</title>
 <link rel="stylesheet" href="/static/bridge.css">
 </head>
@@ -65,6 +67,15 @@ PAGE = """<!DOCTYPE html>
             <label class="field-label" for="qiling_base">器灵服务器</label>
             <input class="control" id="qiling_base" name="qiling_base" placeholder="http://127.0.0.1:8766">
             <p class="field-hint">只填服务根地址；各消息规则可选 <code>/v1/say</code> 或 <code>/v1/say/queue</code>。</p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="ui_host">管理页监听地址</label>
+            <input class="control" id="ui_host" name="ui_host" placeholder="127.0.0.1" autocomplete="off">
+            <p class="field-hint">填 <code>0.0.0.0</code> 或 <code>lan</code> 可供手机等同网段访问；修改监听地址或端口后需重启桥接。</p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="ui_port">管理页端口</label>
+            <input class="control" id="ui_port" name="ui_port" type="number" min="1" max="65535" step="1">
           </div>
         </div>
       </section>
@@ -181,12 +192,27 @@ function ruleCard(kind, label, rule) {
     + "</div></fieldset>";
 }
 function renderRoomHistory(rooms) {
-  byId("room-history").innerHTML = (rooms || []).map((room) => `<option value="${escapeHTML(room)}"></option>`).join("");
+  const seen = new Set();
+  const options = [];
+  for (const room of rooms || []) {
+  const id = String(room).trim();
+  if (id && !seen.has(id)) {
+    seen.add(id);
+    options.push(id);
+  }
+  }
+  const current = (byId("room").value || config.room || "").trim();
+  if (current && !seen.has(current)) {
+    options.unshift(current);
+  }
+  byId("room-history").innerHTML = options.map((room) => `<option value="${escapeHTML(room)}"></option>`).join("");
 }
 function read() {
   config.room = byId("room").value.trim();
   config.douyin_ws_base = byId("douyin_ws_base").value.trim();
   config.qiling_base = byId("qiling_base").value.trim();
+  config.ui_host = byId("ui_host").value.trim();
+  config.ui_port = Number(byId("ui_port").value);
   config.idle_after_sec = Number(byId("idle_after_sec").value);
   config.idle_cooldown_sec = Number(byId("idle_cooldown_sec").value);
   config.max_queue = Number(byId("max_queue").value);
@@ -210,6 +236,8 @@ async function load() {
     renderRoomHistory(config.room_history);
     byId("douyin_ws_base").value = config.douyin_ws_base || "";
     byId("qiling_base").value = config.qiling_base || "";
+    byId("ui_host").value = config.ui_host || "127.0.0.1";
+    byId("ui_port").value = config.ui_port ?? 8770;
     byId("idle_after_sec").value = config.idle_after_sec;
     byId("idle_cooldown_sec").value = config.idle_cooldown_sec;
     byId("max_queue").value = config.max_queue;
@@ -319,16 +347,45 @@ SAY_PAGE = """<!DOCTYPE html>
 """
 
 
+def _client_disconnected(error: BaseException) -> bool:
+    if isinstance(error, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+        return True
+    if isinstance(error, OSError):
+        winerror = getattr(error, "winerror", None)
+        if winerror in {10053, 10054}:
+            return True
+        if getattr(error, "errno", None) in {32, 54, 104}:
+            return True
+    return False
+
+
+class BridgeHTTPServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address) -> None:  # noqa: ANN001
+        import sys
+
+        error = sys.exc_info()[1]
+        if error is not None and _client_disconnected(error):
+            return
+        super().handle_error(request, client_address)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         return
 
     def _send(self, code: int, body: bytes, content_type: str) -> None:
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            return
+        except OSError as error:
+            if _client_disconnected(error):
+                return
+            raise
 
     def _serve_static(self, rel: str) -> None:
         rel = rel.split("?", 1)[0]
@@ -363,11 +420,37 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.dumps(config_to_dict(self.server.holder["config"]), ensure_ascii=False).encode()
             self._send(200, body, "application/json; charset=utf-8")
             return
+        if self.path == "/api/info":
+            with self.server.lock:
+                config = self.server.holder["config"]
+                bind_host = getattr(self.server, "bind_host", config.ui_host)
+                port = self.server.server_address[1]
+            payload = {
+                "ui_host": bind_host,
+                "ui_port": port,
+                "urls": ui_access_urls(bind_host, port),
+            }
+            body = json.dumps(payload, ensure_ascii=False).encode()
+            self._send(200, body, "application/json; charset=utf-8")
+            return
         self._send(404, b"", "text/plain")
 
     def do_POST(self) -> None:
-        if self.path not in {"/api/config", "/api/say", "/api/say-history/delete"}:
+        if self.path not in {"/api/config", "/api/reload", "/api/say", "/api/say-history/delete"}:
             self._send(404, b"", "text/plain")
+            return
+        if self.path == "/api/reload":
+            ok, message = reload_config_from_disk(
+                self.server.config_path,
+                self.server.holder,
+                self.server.lock,
+            )
+            watcher = self.server.holder.get("config_watcher")
+            if watcher is not None and ok:
+                watcher.note_saved()
+            code = 200 if ok else 400
+            body = json.dumps({"ok": ok, "message": message}, ensure_ascii=False).encode()
+            self._send(code, body, "application/json")
             return
         length = int(self.headers.get("Content-Length", "0"))
         try:
@@ -443,17 +526,21 @@ class Handler(BaseHTTPRequestHandler):
             callback = self.server.holder.get("on_save")
         if callback is not None:
             callback(config)
+        watcher = self.server.holder.get("config_watcher")
+        if watcher is not None:
+            watcher.note_saved()
         body = json.dumps({"ok": True, "room_history": config.room_history}, ensure_ascii=False).encode()
         self._send(200, body, "application/json")
 
 
 def start_ui(config_path: Path, holder: dict, lock: threading.Lock, port: int | None = None) -> threading.Thread:
-    host = "127.0.0.1"
+    host = normalize_ui_host(holder["config"].ui_host)
     bind_port = int(holder["config"].ui_port) if port is None else port
-    server = ThreadingHTTPServer((host, bind_port), Handler)
+    server = BridgeHTTPServer((host, bind_port), Handler)
     server.holder = holder
     server.lock = lock
     server.config_path = config_path
+    server.bind_host = host
     holder["server"] = server
     holder["port"] = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)

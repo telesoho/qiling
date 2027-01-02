@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +7,9 @@ from rules import (
     MAX_SAY_HISTORY,
     acceptable,
     config_from_dict,
+    config_to_dict,
     load_config,
+    normalize_ui_host,
     merge_enter_template,
     normalize_qiling_base,
     parse_message,
@@ -82,6 +85,17 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(loaded.rules["gift"].templates, ["谢谢{name}", "欢迎{name}"])
         self.assertEqual(loaded.say_history, [{"text": "欢迎回来", "mood": "up"}])
 
+    def test_load_config_syncs_current_room_into_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(
+                json.dumps({"room": "516466932480", "room_history": []}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            loaded = load_config(path)
+            self.assertEqual(loaded.room_history, ["516466932480"])
+            self.assertEqual(load_config(path).room_history, ["516466932480"])
+
     def test_room_history_is_recent_unique_and_limited(self):
         config = load_config(None)
         for index in range(MAX_ROOM_HISTORY + 2):
@@ -134,6 +148,14 @@ class RuleTests(unittest.TestCase):
     def test_merge_enter_template_joins_names(self):
         text = merge_enter_template("欢迎{name}，进入聊天室", ["用户1", "用户2", "用户3"])
         self.assertEqual(text, "欢迎用户1，用户2，用户3，进入聊天室")
+
+    def test_ui_host_normalization(self):
+        self.assertEqual(normalize_ui_host("lan"), "0.0.0.0")
+        self.assertEqual(normalize_ui_host("0.0.0.0"), "0.0.0.0")
+        migrated = config_from_dict({"ui_host": "lan", "ui_port": 9001})
+        self.assertEqual(migrated.ui_host, "0.0.0.0")
+        self.assertEqual(migrated.ui_port, 9001)
+        self.assertEqual(config_to_dict(migrated)["ui_host"], "0.0.0.0")
 
     def test_qiling_base_strips_api_path(self):
         self.assertEqual(

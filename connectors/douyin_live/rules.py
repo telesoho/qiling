@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import asdict, dataclass, field
+import ipaddress
 from pathlib import Path
 
 METHODS = {
@@ -55,6 +56,33 @@ class Config:
     rules: dict[str, Rule] = field(default_factory=dict)
     say_history: list[dict[str, str]] = field(default_factory=list)
     room_history: list[str] = field(default_factory=list)
+
+
+def normalize_ui_host(raw: str | None, default: str = "127.0.0.1") -> str:
+    if raw is None:
+        return default
+    host = str(raw).strip()
+    if not host:
+        return default
+    lowered = host.lower()
+    if lowered in {"localhost", "local"}:
+        return "127.0.0.1"
+    if lowered in {"0.0.0.0", "all", "any", "lan", "*"}:
+        return "0.0.0.0"
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return default
+
+
+def normalize_ui_port(raw: object, default: int = 8770) -> int:
+    try:
+        port = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    if 1 <= port <= 65535:
+        return port
+    return default
 
 
 def normalize_qiling_base(raw: str) -> str:
@@ -154,6 +182,15 @@ def record_room_history(config: Config) -> None:
     config.room_history = [room, *rest[: MAX_ROOM_HISTORY - 1]]
 
 
+def sync_room_history(config: Config) -> bool:
+    """Ensure the current room appears in history. Returns True if history changed."""
+    room = config.room.strip()
+    if not room or room in config.room_history:
+        return False
+    record_room_history(config)
+    return True
+
+
 def record_say_history(config: Config, text: str, mood: str) -> None:
     entry = {"text": text, "mood": mood}
     recent = [item for item in config.say_history if item != entry]
@@ -228,8 +265,8 @@ def config_from_dict(data: dict) -> Config:
         qiling_base=normalize_qiling_base(
             str(data.get("qiling_base") or data.get("qiling_say") or base.qiling_base)
         ),
-        ui_host="127.0.0.1",
-        ui_port=int(data.get("ui_port") or base.ui_port),
+        ui_host=normalize_ui_host(data.get("ui_host"), base.ui_host),
+        ui_port=normalize_ui_port(data.get("ui_port"), base.ui_port),
         idle_after_sec=float(data.get("idle_after_sec", base.idle_after_sec)),
         idle_cooldown_sec=float(data.get("idle_cooldown_sec", base.idle_cooldown_sec)),
         max_queue=int(data.get("max_queue", base.max_queue)),
@@ -242,14 +279,18 @@ def config_from_dict(data: dict) -> Config:
 
 def config_to_dict(config: Config) -> dict:
     body = asdict(config)
-    body["ui_host"] = "127.0.0.1"
+    body["ui_host"] = normalize_ui_host(config.ui_host)
+    body["ui_port"] = normalize_ui_port(config.ui_port)
     return body
 
 
 def load_config(path: Path | None) -> Config:
     if path is None or not path.is_file():
         return default_config()
-    return config_from_dict(json.loads(path.read_text(encoding="utf-8")))
+    config = config_from_dict(json.loads(path.read_text(encoding="utf-8")))
+    if path is not None and sync_room_history(config):
+        save_config(path, config)
+    return config
 
 
 def save_config(path: Path, config: Config) -> None:

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from queue import SpeechQueue
 from rules import Config, load_config, parse_message, qiling_say_url, say_payload
+from runtime import ConfigWatcher, print_ui_banner
 from ui import start_ui
 
 HERE = Path(__file__).resolve().parent
@@ -149,16 +150,26 @@ def serve_ws(bridge: Bridge, stop: threading.Event) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, default=HERE / "config.json")
+    parser.add_argument(
+        "--no-config-watch",
+        action="store_true",
+        help="关闭 config.json 热加载（默认开启，约每 0.2 秒检查一次）",
+    )
     args = parser.parse_args()
     if not args.config.is_file():
         shutil.copyfile(HERE / "config.example.json", args.config)
     config = load_config(args.config)
     bridge = Bridge(config, post=http_post)
     holder = {"config": config, "on_save": bridge.replace_config, "on_say": bridge.say_now}
+    watcher = ConfigWatcher(args.config, holder, bridge.lock)
+    holder["config_watcher"] = watcher
     start_ui(args.config, holder, bridge.lock)
+    print_ui_banner(holder["config"].ui_host, holder["port"])
     stop = threading.Event()
     threading.Thread(target=serve_ws, args=(bridge, stop), daemon=True).start()
     while True:
+        if not args.no_config_watch:
+            watcher.poll()
         bridge.tick()
         time.sleep(0.2)
 

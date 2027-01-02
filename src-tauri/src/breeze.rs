@@ -48,10 +48,6 @@ impl VoiceHost {
         }
     }
 
-    pub fn endpoint(&self) -> Result<String, String> {
-        self.endpoint.clone()
-    }
-
     pub fn cancel(&self) {
         let next = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let Ok(url) = &self.endpoint else {

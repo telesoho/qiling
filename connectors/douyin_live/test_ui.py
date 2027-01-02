@@ -53,6 +53,8 @@ class UiTests(unittest.TestCase):
                 self.assertIn("观众进场时随机播报", html)
                 self.assertIn("收到点赞时随机播报", html)
                 self.assertIn("弹幕内容", html)
+                self.assertIn('id="ui_host"', html)
+                self.assertIn('id="ui_port"', html)
                 self.assertNotIn("每行一条，触发时随机选用", html)
                 self.assertIn('<nav class="section-nav" aria-label="页面板块">', html)
                 for section_id in ("connection-settings", "idle-settings", "message-rules"):
